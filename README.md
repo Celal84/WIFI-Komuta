@@ -17,6 +17,8 @@ Tamamen Türkçe, kurulum gerektirmez; Ana Ekrana eklenince uygulama gibi açıl
 | **Modem kontrolü:** Wi-Fi ve misafir ağını aç/kapat, yeniden başlat | — | ✅ |
 | **Ağ Doktoru + Tek Tuşla Optimize:** sorunları bulur, güvenli olanları otomatik uygular | kısmi (rehber) | ✅ |
 | **Varsayılan şifreyle modem girişi** (markaya göre) | — | ✅ |
+| **DNS karşılaştırması** | ✅ (tarayıcıdan DoH) | ✅ |
+| **Modem şifre yardımı** (markaya göre yaygın şifreler) | ✅ (liste) | ✅ (otomatik dener) |
 | Wi-Fi kanal analizi (en boş kanal) | — | ✅ |
 
 ## iPhone'da kullanım
@@ -83,3 +85,8 @@ python -m unittest discover -s agent/tests     # netsh / arp / ping ayrıştır�
 
 ## Modem parolasını bilmiyorsanız
 **Modem → Şifremi Bilmiyorum — Otomatik Dene**, modeminizin markasına göre yaygın fabrika şifrelerini sırayla dener ve çalışanı gösterir. Varsayılan bir şifre hâlâ çalışıyorsa bu bir güvenlik riskidir; uygulama sizi uyarır ve değiştirmenizi önerir. Denenen şifreler herkese açık (modem etiketi/kılavuzu) bilgilerdir ve yalnızca kendi modeminize giriş içindir.
+
+## Bilgisayar olmadan (yalnızca telefon)
+Uygulamanın internet adresi tek başına şunları yapar: hız/gecikme/takılma testi, Ağ Doktoru ve sağlık puanı, DNS karşılaştırması, modem ayarları için hazır değerler ve markaya göre modem şifre yardımı. Modem ayarlarını, uygulamanın açtığı modem sayfasında (192.168.1.1) kendiniz yaparsınız.
+
+Telefon tarayıcıları, bir internet sitesinin ev ağındaki modeme doğrudan erişmesine güvenlik gereği izin vermez. Bu yüzden **otomatik** işlemler — bağlı cihaz listesi, tek dokunuşla Wi-Fi aç/kapat, modemi yeniden başlatma, Wi-Fi kanal taraması — için evde çalışan yardımcı program (bilgisayar) gerekir. Bu adım isteğe bağlıdır; modeme kendiniz girip ayar yapmak için bilgisayara gerek yoktur.
