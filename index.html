@@ -330,7 +330,7 @@ th:first-child,td:first-child{text-align:left;max-width:9.5rem;overflow:hidden;t
    EX20v Ağ Kontrol Merkezi — tek dosya PWA (derleme yok, harici çerçeve yok)
    Sürüm 4 yerde birlikte güncellenir: VERSION dosyası, bu dosya, agent/server.py, sw.js
    ===================================================================== */
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 const APP = 'EX20v Ağ Kontrol Merkezi';
 const GATEWAY = '192.168.1.1';
 const CF = 'https://speed.cloudflare.com';
@@ -353,6 +353,41 @@ const MENU = {
 };
 const CATEGORIES = { 'Telefon': 'smartphone', 'Bilgisayar': 'laptop', 'Tablet': 'tablet', 'TV / Medya': 'tv', 'Oyun Konsolu': 'gamepad-2', 'Akıllı Ev': 'lightbulb', 'Yazıcı': 'printer', 'Modem / Ağ': 'router', 'Diğer': 'square' };
 const WIFI_NAMES = { host_2g: 'Ana ağ · 2.4 GHz', host_5g: 'Ana ağ · 5 GHz', guest_2g: 'Misafir ağı · 2.4 GHz', guest_5g: 'Misafir ağı · 5 GHz' };
+/* Modem arayüzüne elle girerken denenecek yaygın fabrika şifreleri (bilgisayarsız yardımcı). */
+const BRAND_DEFAULTS = {
+  'TP-Link': [['admin', 'admin'], ['user', 'user'], ['admin', '(boş)']],
+  'Türk Telekom': [['admin', 'admin'], ['admin', 'ttnet'], ['admin', 'password']],
+  'Turkcell / Superonline': [['admin', 'admin'], ['admin', 'superonline']],
+  'Vodafone': [['vodafone', 'vodafone'], ['admin', 'vodafone'], ['admin', 'admin']],
+  'Zyxel': [['admin', '1234'], ['admin', 'admin']],
+  'Huawei': [['admin', 'admin'], ['telecomadmin', 'admintelecom']],
+  'ZTE': [['admin', 'admin'], ['user', 'user']],
+  'AirTies': [['admin', 'admin'], ['admin', 'ttnet']],
+  'Diğer / Bilmiyorum': [['admin', 'admin'], ['admin', 'password'], ['admin', '(boş)'], ['user', 'user'], ['admin', '1234']],
+};
+/* Tarayıcıdan DNS kıyası (DoH). Herkese açık sunucuların telefonunuzdan yanıt süresini ölçer. */
+const DOH = [
+  { name: 'Cloudflare (1.1.1.1)', url: 'https://cloudflare-dns.com/dns-query' },
+  { name: 'Google (8.8.8.8)', url: 'https://dns.google/resolve' },
+  { name: 'Quad9 (9.9.9.9)', url: 'https://dns.quad9.net:5053/dns-query' },
+];
+async function dohOnce(base, host) {
+  const sep = base.includes('?') ? '&' : '?', url = `${base}${sep}name=${host}&type=A&_=${rnd()}`;
+  const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 4000), t0 = performance.now();
+  try { const r = await fetch(url, { headers: { accept: 'application/dns-json' }, cache: 'no-store', signal: ctl.signal }); if (!r.ok) throw 0; await r.arrayBuffer(); return performance.now() - t0; }
+  finally { clearTimeout(to); }
+}
+async function browserDns() {
+  const hosts = ['google.com', 'youtube.com', 'instagram.com', 'wikipedia.org', 'trendyol.com', 'hepsiburada.com'];
+  const bench = async r => {
+    try { await dohOnce(r.url, 'w' + rnd() + '.com'); } catch { }   // ısınma (TLS)
+    const t = [];
+    for (const h of hosts) { try { t.push(await dohOnce(r.url, h)); } catch { } }
+    return { name: r.name, median: t.length ? Math.round(median(t)) : null, ok: t.length, total: hosts.length };
+  };
+  const res = await Promise.all(DOH.map(bench));
+  return res.filter(x => x.median != null).sort((a, b) => a.median - b.median);
+}
 
 /* ------------------------------------------------------------- yardımcılar */
 const $ = (s, r = document) => r.querySelector(s);
@@ -634,9 +669,10 @@ function vOzet() {
   </section>
   ${m ? metricTiles(m) : ''}
   ${issuesBlock(a)}
-  ${S.checking ? '' : S.agent ? shortcuts() : `<section class="card">
-    <div class="flex"><span class="bi">${ic('plug-zap')}</span><div class="grow"><div class="h3">Tam kontrolü açın</div><p class="sub" style="margin-top:2px">Bağlı cihazları görün, Wi-Fi'ı açıp kapatın, modemi yeniden başlatın.</p></div></div>
-    <button class="btn ghost block mt" onclick="openPage('baglan')">${ic('link')} Nasıl Bağlanırım?</button></section>`}
+  ${S.checking ? '' : S.agent ? shortcuts() : `<div class="sec">Hızlı Erişim</div><section class="card flush">
+    ${rowBtn("go('modem')", 'router', '', 'Modem Ayarları', 'Hazır değerler, şifre yardımı, arayüzü aç')}
+    ${rowBtn('phoneOnlyInfo()', 'smartphone', '', 'Telefonla Neler Yapabilirim?', 'Bilgisayarsız kullanım')}
+  </section>`}
   ${iosTip()}`;
 }
 function shortcuts() {
@@ -659,6 +695,40 @@ function showA2HS() {
   sheet(`${sheetHead('Ana Ekrana Ekle', 'Uygulama simgesiyle tek dokunuşta açın.')}
     <ol class="steps"><li>Bu sayfayı <b>Safari</b> ile açın.</li><li>Alttaki <b>Paylaş</b> ${ic('share')} simgesine dokunun.</li><li>Listeyi kaydırıp <b>Ana Ekrana Ekle</b> ${ic('square-plus')} seçeneğine dokunun.</li><li>Sağ üstten <b>Ekle</b>'ye dokunun.</li></ol>
     <button class="btn ghost block mt" onclick="closeSheet()">Tamam</button>`);
+}
+function phoneOnlyInfo() {
+  sheet(`${sheetHead('Telefonla neler yapabilirim?', 'Bilgisayar olmadan')}
+    <div class="gtitle">Telefondan tek başına çalışanlar</div>
+    <section class="card flush">
+      <div class="row"><span class="bi ok">${ic('check')}</span><span class="grow"><span class="t wrapx">Hız, gecikme, takılma testi</span></span></div>
+      <div class="row"><span class="bi ok">${ic('check')}</span><span class="grow"><span class="t wrapx">Ağ Doktoru ve sağlık puanı</span></span></div>
+      <div class="row"><span class="bi ok">${ic('check')}</span><span class="grow"><span class="t wrapx">DNS karşılaştırması</span></span></div>
+      <div class="row"><span class="bi ok">${ic('check')}</span><span class="grow"><span class="t wrapx">Modem ayarları için hazır değerler + şifre yardımı</span></span></div>
+    </section>
+    <div class="gtitle">Yardımcı (bilgisayar) gerektirenler</div>
+    <section class="card flush">
+      <div class="row"><span class="bi mute">${ic('smartphone')}</span><span class="grow"><span class="t wrapx">Bağlı cihazları otomatik listeleme ve engelleme</span></span></div>
+      <div class="row"><span class="bi mute">${ic('wifi')}</span><span class="grow"><span class="t wrapx">Tek dokunuşla Wi-Fi aç/kapat, modemi yeniden başlatma</span></span></div>
+      <div class="row"><span class="bi mute">${ic('radio-tower')}</span><span class="grow"><span class="t wrapx">Wi-Fi kanal taraması</span></span></div>
+    </section>
+    <p class="note mt">${ic('info')}<span>Telefon tarayıcıları, bir internet sitesinin ev ağınızdaki modeme doğrudan erişmesine güvenlik gereği izin vermez. Bu yüzden otomatik işlemler için araya küçük bir yardımcı program girer. Modeme kendiniz girip ayar yapmak için bilgisayara gerek yok — uygulama size yolu ve değerleri verir.</span></p>
+    <button class="btn ghost block mt" onclick="closeSheet()">Anladım</button>`);
+}
+function showDefaultsHelp() {
+  const opts = Object.keys(BRAND_DEFAULTS).map(b => `<option>${esc(b)}</option>`).join('');
+  sheet(`${sheetHead('Modem Şifresi', 'Modem arayüzüne giriş için yaygın şifreler')}
+    <p class="p">Markanızı seçin; o markada en çok kullanılan fabrika kullanıcı adı/şifrelerini göstereyim. Modem arayüzünü açıp sırayla deneyin.</p>
+    <label class="field mt"><span>Modem markası</span><select id="brand-sel" onchange="renderDefaults()">${opts}</select></label>
+    <div id="brand-out" class="mt"></div>
+    <p class="note warn mt-s">${ic('shield-alert')}<span>Bu şifrelerden biri hâlâ çalışıyorsa herkes modeminize girebilir demektir; girdikten sonra kendinize özel bir şifre belirleyin.</span></p>
+    <div class="stack mt"><a class="btn primary block" href="http://${GATEWAY}" target="_blank" rel="noopener">${ic('external-link')} Modem Arayüzünü Aç</a>
+      <button class="btn ghost block" onclick="closeSheet()">Kapat</button></div>`);
+  renderDefaults();
+}
+function renderDefaults() {
+  const out = $('#brand-out'), b = $('#brand-sel') && $('#brand-sel').value; if (!out || !b) return;
+  out.innerHTML = `<div class="kv">${BRAND_DEFAULTS[b].map(([u, p]) =>
+    `<div><span>Kullanıcı: <button class="linkish mono" data-copy="${esc(u)}" data-label="Kopyalandı">${esc(u)}</button></span><b>Şifre: <button class="linkish mono" data-copy="${p === '(boş)' ? '' : esc(p)}" data-label="Kopyalandı">${esc(p)}</button></b></div>`).join('')}</div>`;
 }
 
 /* ------------------------------------------------------------- ÇÖZÜM REHBERLERİ */
@@ -730,7 +800,7 @@ function qosUpdate() {
 /* ------------------------------------------------------------- HIZ TESTİ */
 const G_C = 2 * Math.PI * 84, G_ARC = G_C * 2 / 3;
 const gScale = v => Math.min(1, Math.log10(1 + Math.max(0, v)) / Math.log10(1001));
-const STEPS = () => ['Tepki', 'İndirme', 'Yükleme'].concat(S.agent ? ['Ev ağı'] : []);
+const STEPS = () => ['Tepki', 'İndirme', 'Yükleme'].concat(S.agent ? ['Ev ağı'] : ['DNS']);
 function vTest() {
   return `<div class="seg"><button aria-pressed="${S.testSeg === 'test'}" onclick="setSeg('test')">Test</button><button aria-pressed="${S.testSeg === 'gecmis'}" onclick="setSeg('gecmis')">Geçmiş${S.history.length ? ` (${S.history.length})` : ''}</button></div>
   ${S.testSeg === 'test' ? testPane() : historyPane()}`;
@@ -748,7 +818,7 @@ function testPane() {
       <div class="g-c"><div id="g-val">${val}</div><div id="g-unit">${unit}</div><div id="g-phase">${esc(label)}</div></div></div>
     ${run ? `<div class="stepper" id="stepper">${stepperHtml()}</div>` : `<label class="field" style="margin:4px 0 12px"><input id="test-note" placeholder="Not (isteğe bağlı) — ör. QoS açtım" maxlength="80" enterkeyhint="done"></label>`}
     ${run ? `<button class="btn ghost block" onclick="cancelTest()">${ic('x')} İptal Et</button>` : `<button id="start-test" class="btn primary block" onclick="runTest()">${ic('play')} ${m ? 'Testi Tekrarla' : 'Testi Başlat'}</button>`}
-    <p class="hint center mt-s">Yaklaşık ${S.settings.duration * 2 + (S.agent ? 20 : 8)} saniye sürer. Wi-Fi'da yapın; mobil veride kotanızdan düşer.</p>
+    <p class="hint center mt-s">Yaklaşık ${S.settings.duration * 2 + (S.agent ? 20 : 14)} saniye sürer. Wi-Fi'da yapın; mobil veride kotanızdan düşer.</p>
   </section>
   ${m && !run ? resultBlock(m) : ''}`;
 }
@@ -906,6 +976,11 @@ async function runTest() {
       if (gw.status === 'fulfilled') Object.assign(m, { gwPing: gw.value.avg, gwJitter: gw.value.jitter, gwLoss: gw.value.loss });
       if (dns.status === 'fulfilled') m.dns = dns.value.results;
       if (wifi.status === 'fulfilled') { const i = wifi.value.interface || {}; Object.assign(m, { wifiBand: i.band, wifiChannel: i.channel, wifiSignal: i.signal }); S.wifi = wifi.value; }
+    } else {
+      // Bilgisayarsız: tarayıcıdan (DoH ile) herkese açık DNS sunucularını kıyasla
+      setLive({ step: 3, label: 'DNS sunucuları karşılaştırılıyor', value: '…', unit: 'ms', frac: 0 });
+      try { const d = await browserDns(); if (d.length) m.dns = d; } catch { }
+      checkCancel();
     }
     m.score = analyze(m).score;
     S.last = m; store.set('last', m);
@@ -1083,8 +1158,15 @@ async function routerBlock(mac) {
 /* ------------------------------------------------------------- MODEM */
 function vModem() {
   if (S.checking) return skeleton();
-  if (!S.agent) return `${connectEmpty('router', 'Modemi telefondan yönetin', 'Wi-Fi\'ı açıp kapatmak ve modemi yeniden başlatmak için evdeki bilgisayarla eşleştirin.')}
-    ${guidesBlock()}<div class="stack">${modemBtn}</div>`;
+  if (!S.agent) return `
+    <section class="card"><div class="flex"><span class="bi">${ic('router')}</span>
+      <div class="grow"><div class="h3">Modem ayarları</div><p class="sub" style="margin-top:2px">Ayarları modeminizin kendi sayfasında yaparsınız. Aşağıdaki kartlar hangi değeri nereye gireceğinizi gösterir.</p></div></div>
+      <div class="stack mt"><a class="btn primary block" href="http://${GATEWAY}" target="_blank" rel="noopener">${ic('external-link')} Modem Arayüzünü Aç (${GATEWAY})</a>
+        <button class="btn ghost block" onclick="showDefaultsHelp()">${ic('key-round')} Modem Şifremi Bilmiyorum</button></div></section>
+    ${guidesBlock()}
+    <section class="card"><div class="flex" style="align-items:flex-start"><span class="bi mute">${ic('plug-zap')}</span>
+      <div class="grow"><div class="h3">Otomatik kontrol ister misiniz?</div><p class="sub" style="margin-top:2px">Bağlı cihaz listesi, tek dokunuşla Wi-Fi aç/kapat ve Wi-Fi kanal taraması için evde çalışan küçük bir yardımcı gerekir. <button class="linkish" onclick="phoneOnlyInfo()">Neden?</button></p></div></div>
+      <button class="btn ghost block mt" onclick="openPage('baglan')">${ic('link')} Bilgisayarla Eşleştir (isteğe bağlı)</button></section>`;
   const i = S.agent.info, R = S.router;
   const login = `<section class="card">
     <div class="flex"><span class="bi">${ic('key-round')}</span><div class="grow"><div class="h3">${i.router_configured ? 'Modem parolası' : 'Modeme bağlanın'}</div><p class="sub" style="margin-top:2px">${i.router_configured ? 'Parolayı değiştirdiyseniz yeniden girin.' : 'Modem arayüzüne girerken kullandığınız parolayı bir kez girin.'}</p></div></div>
