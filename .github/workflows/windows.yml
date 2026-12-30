@@ -12,6 +12,7 @@ permissions:
 jobs:
   derle:
     runs-on: windows-2022
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -40,7 +41,9 @@ jobs:
         shell: pwsh
         run: |
           $v = (Get-Content VERSION -Raw).Trim()
-          Start-Process -Wait "dist\Ag_Kontrol_Merkezi_Kurulum_v$v.exe" "/VERYSILENT /SUPPRESSMSGBOXES"
+          # -Wait kullanılmaz: kurulumun açtığı programın kapanmasını da bekler
+          $p = Start-Process -PassThru "dist\Ag_Kontrol_Merkezi_Kurulum_v$v.exe" "/VERYSILENT /SUPPRESSMSGBOXES"
+          if (-not $p.WaitForExit(120000)) { throw "Kurulum bitmedi" }
           $h = $null
           foreach ($i in 1..40) { try { $h = Invoke-RestMethod http://localhost:8080/api/health; break } catch { Start-Sleep 1 } }
           if ($h.version -ne $v -or -not $h.desktop) { Get-Content "$env:LOCALAPPDATA\AgKontrolMerkezi\ajan.log" -ErrorAction SilentlyContinue; throw "Program açılmadı" }
