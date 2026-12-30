@@ -2,3 +2,6 @@ __pycache__/
 *.pyc
 .venv/
 agent/data/
+build/
+dist/
+*.spec

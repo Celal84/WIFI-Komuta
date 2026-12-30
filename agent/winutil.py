@@ -8,6 +8,8 @@ import sys
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+from yollar import FROZEN
+
 IS_WIN = sys.platform == "win32"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_NAME = "EX20vAgKontrol"
@@ -44,19 +46,26 @@ def notify(title: str, body: str, url: str) -> bool:
 
 
 def _command() -> str:
+    if FROZEN:
+        return f'"{sys.executable}" --arka-plan'
     exe = Path(sys.executable).with_name("pythonw.exe")
     return f'"{exe if exe.exists() else sys.executable}" "{SERVER}" --arka-plan'
 
 
-def autostart() -> bool:
+def run_value() -> str:
+    """Windows açılış kaydındaki komut; kayıt yoksa boş."""
     if not IS_WIN:
-        return False
+        return ""
     import winreg
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
-            return winreg.QueryValueEx(k, RUN_NAME)[0] == _command()
+            return winreg.QueryValueEx(k, RUN_NAME)[0]
     except OSError:
-        return False
+        return ""
+
+
+def autostart() -> bool:
+    return run_value() == _command() if IS_WIN else False
 
 
 def set_autostart(on: bool) -> None:

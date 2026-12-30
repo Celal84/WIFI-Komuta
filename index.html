@@ -353,7 +353,7 @@ th:first-child,td:first-child{text-align:left;max-width:9.5rem;overflow:hidden;t
    EX20v Ağ Kontrol Merkezi — tek dosya PWA (derleme yok, harici çerçeve yok)
    Sürüm 4 yerde birlikte güncellenir: VERSION dosyası, bu dosya, agent/server.py, sw.js
    ===================================================================== */
-const VERSION = '1.5.1';
+const VERSION = '1.6.0';
 const APP = 'EX20v Ağ Kontrol Merkezi';
 const GATEWAY = '192.168.1.1';
 const CF = 'https://speed.cloudflare.com';
@@ -527,7 +527,7 @@ const S = {
   agent: null, checking: true, pcKey: '',
   last: store.get('last', null),
   devices: null, devicesLoading: false, devicesError: null, devFilter: 'all',
-  watch: null, watchLoading: false, watchError: null, watchAt: 0, watchSeg: 'gun', autostart: null, skip: {}, remote: null, seen: null,
+  watch: null, watchLoading: false, watchError: null, watchAt: 0, watchSeg: 'gun', autostart: null, update: null, skip: {}, remote: null, seen: null,
   speed: null, speedError: null, ai: null, aiBusy: false,
   wifi: null, wifiLoading: false, wifiError: null,
   router: null, routerLoading: false, routerError: null,
@@ -1429,7 +1429,7 @@ function pBaglan() {
     <p class="sub" style="margin-top:2px">Tarayıcılar, güvenlik gereği bir internet sitesinin evinizdeki modeme doğrudan erişmesine izin vermez. Evdeki bilgisayarda çalışan küçük bir yardımcı program aracılık eder.</p></div></div></section>
   <div class="sec">3 Adımda Kurulum</div>
   <section class="card"><ol class="steps">
-    <li>Evdeki Windows bilgisayara <a href="${REPO}" target="_blank" rel="noopener">uygulama dosyalarını</a> indirin ve <b>baslat.bat</b> dosyasına çift tıklayın.</li>
+    <li>Evdeki Windows bilgisayara <a href="${REPO}/releases/latest" target="_blank" rel="noopener">kurulum dosyasını</a> (<b>Ag_Kontrol_Merkezi_Kurulum</b>) indirip çalıştırın.</li>
     <li>Bilgisayarda açılan sayfadaki <b>QR kodu</b> iPhone kamerasıyla okutun.</li>
     <li>Telefonda açılan sayfayı <b>Ana Ekrana ekleyin</b>. Evdeyken o simgeyle tam kontrol sağlarsınız.</li></ol></section>
   <div class="sec">QR Okutamıyorsanız</div>
@@ -1480,7 +1480,8 @@ function vAyarlar() {
     <label class="field mt"><span>Test süresi</span><select onchange="setOpt('duration',+this.value)">${[[6, 'Kısa — az veri kullanır'], [10, 'Normal — önerilen'], [15, 'Uzun — daha kararlı sonuç']].map(([v, l]) => `<option value="${v}" ${Number(s.duration) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
   </section>
   <div class="sec">Uygulama</div><section class="card flush">
-    ${isStandalone ? '' : rowBtn('showA2HS()', 'square-plus', 'violet', 'Ana Ekrana Ekle', 'Uygulama gibi tek dokunuşla açın')}
+    ${onDesk() ? rowBtn('runUpdate()', 'download', S.update && S.update.newer ? 'warn' : 'ok', 'Güncelle', S.update && S.update.newer ? `Yeni sürüm hazır: v${S.update.latest}` : 'Yeni sürüm olup olmadığına bakar') : ''}
+    ${isStandalone || onDesk() ? '' : rowBtn('showA2HS()', 'square-plus', 'violet', 'Ana Ekrana Ekle', 'Uygulama gibi tek dokunuşla açın')}
     <a class="row" href="${REPO}#readme" target="_blank" rel="noopener"><span class="bi">${ic('circle-help')}</span><span class="grow"><span class="t">Kullanım Kılavuzu</span><span class="s">Kurulum ve sık sorulanlar</span></span>${ic('chevron-right', 'chev')}</a>
     ${rowBtn('clearData()', 'trash-2', 'bad', 'Bu Cihazdaki Verileri Sil', 'Test geçmişi ve ayarlar')}
   </section>
@@ -1540,7 +1541,7 @@ function watchCard() {
 function pNobet() {
   if (S.checking) return skeleton();
   if (!S.agent) return connectEmpty('heart-pulse', 'Nöbet için bilgisayar gerekir', 'Evdeki bilgisayar açıkken internet kesintilerini saatiyle kaydeder.');
-  if (!hasWatch()) return emptyState('heart-pulse', 'Yardımcı program eski', 'Bilgisayardaki dosyaları güncelleyip baslat.bat dosyasına yeniden çift tıklayın.');
+  if (!hasWatch()) return emptyState('heart-pulse', 'Yardımcı program eski', 'Bilgisayardaki Ağ Kontrol Merkezi programını son sürüme güncelleyin.');
   if (!S.watch) return S.watchError ? emptyState('triangle-alert', 'Kayıt alınamadı', esc(S.watchError), `<button class="btn primary" onclick="loadWatch()">${ic('refresh-cw')} Tekrar Dene</button>`) : skeleton();
   const W = S.watch, week = S.watchSeg === 'hafta', midnight = new Date(W.now * 1000); midnight.setHours(0, 0, 0, 0);
   const days = [...Array(7)].map((_, i) => { const a = new Date(midnight), b = new Date(midnight); a.setDate(a.getDate() - i); b.setDate(b.getDate() - i + 1); return [a / 1000, b / 1000, a]; });
@@ -1560,6 +1561,17 @@ function copyWatch(from) {
   const W = S.watch, s = watchSum(from, W.now), t = x => new Date(x * 1000).toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
   copy([`İnternet kesinti kaydı: ${t(from)} – ${t(W.now)}`, `İzlenen süre: ${dur(s.seen)}, kesinti: ${s.outs.length} adet, toplam ${dur(s.down)}`, '',
     ...s.outs.slice().reverse().map(o => `${t(o.start)} – ${o.end ? t(o.end) : 'sürüyor'} (${o.cut ? 'en az ' : ''}${dur((o.end || W.now) - o.start)}) ${CAUSE[o.cause][0]}`)].join('\n'), 'Kesinti kaydı kopyalandı');
+}
+/* Windows programı: yalnızca kurulu olduğu bilgisayarda güncellenir */
+const onDesk = () => !!(S.agent && S.agent.info.desktop && ['localhost', '127.0.0.1'].includes(location.hostname));
+async function loadUpdate() { try { S.update = await api('/api/update'); } catch { S.update = { newer: false }; } if (S.tab === 'ayarlar' && !S.page) render(); }
+async function runUpdate() {
+  let u; try { u = S.update = await api('/api/update'); } catch (e) { return fail(e); }
+  render();
+  if (!u.newer) return toast(`Program güncel (v${VERSION})`);
+  if (!await ask({ title: `v${u.latest} kurulsun mu?`, text: 'Yeni sürüm indirilir, program kapanıp kendiliğinden yeniden açılır. Kayıtlarınız korunur.', ok: 'Güncelle' })) return;
+  toast('İndiriliyor… Program birazdan yeniden açılacak', 60000);
+  try { await api('/api/update', { method: 'POST', timeout: 300000 }); } catch (e) { fail(e); }
 }
 async function loadAutostart() { try { S.autostart = await api('/api/autostart'); } catch { S.autostart = { supported: false }; } if (S.tab === 'ayarlar' && !S.page) render(); }
 async function toggleAutostart() {
@@ -1799,7 +1811,7 @@ const VIEWS = {
   ozet: { html: vOzet, after: watchAfter }, test: { html: vTest, after: afterTest },
   cihazlar: { html: vCihazlar, after() { if (S.agent && !S.devices && !S.devicesLoading && !S.devicesError) loadDevices(); } },
   modem: { html: vModem, after() { if (S.agent && S.agent.info.router_configured && !S.router && !S.routerLoading && !S.routerError) loadRouter(); } },
-  ayarlar: { html: vAyarlar, after() { if (S.agent && S.agent.info.watch) { if (!S.autostart) loadAutostart(); if (!S.ai) loadAi(); if (!S.remote) loadRemote(); } } },
+  ayarlar: { html: vAyarlar, after() { if (S.agent && S.agent.info.watch) { if (!S.autostart) loadAutostart(); if (!S.ai) loadAi(); if (!S.remote) loadRemote(); if (onDesk() && !S.update) loadUpdate(); } } },
   hizlan: { html: pHizlan, after() { if (S.agent && !S.speed && !S.speedError) loadSpeed(); if (S.agent && !S.ai) loadAi(); } },
   nobet: { html: pNobet, after: watchAfter }, kimin: { html: pKimin, after() { if (S.agent && !S.devices && !S.devicesLoading && !S.devicesError) loadDevices(); } },
   kanal: { html: pKanal, after: afterKanal }, baglan: { html: pBaglan, after: afterBaglan },

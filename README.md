@@ -33,16 +33,16 @@ Tamamen Türkçe, kurulum gerektirmez; Ana Ekrana eklenince uygulama gibi açıl
 Tarayıcılar, güvenlik gereği bir internet sitesinin evdeki modeme doğrudan erişmesine izin vermez.
 Bu yüzden evdeki Windows bilgisayarda küçük bir yardımcı program çalışır ve telefon onun üzerinden bağlanır.
 
-1. Bilgisayara [Python 3.11+](https://www.python.org/downloads/) kurun (kurulumda "Add python.exe to PATH" işaretli olsun).
-2. Bu repoyu indirin (**Code → Download ZIP**), klasördeki **`baslat.bat`** dosyasına çift tıklayın.
-   İlk açılışta gerekenler kendiliğinden kurulur ve tarayıcıda uygulama açılır.
-   Windows Güvenlik Duvarı sorarsa **Özel ağlar** için izin verin.
+1. Bilgisayarda [son sürüm](https://github.com/Celal84/WIFI-Komuta/releases/latest) sayfasından **`Ag_Kontrol_Merkezi_Kurulum_v….exe`** dosyasını indirip çalıştırın.
+   Python gerekmez, yönetici izni istemez. Windows "bilinmeyen yayıncı" uyarısı verirse **Ek bilgi → Yine de çalıştır** deyin
+   (program imzalı değildir).
+2. **Ağ Kontrol Merkezi** kendi penceresinde açılır. Windows Güvenlik Duvarı sorarsa izin verin; telefonun bağlanması için gereklidir.
 3. Bilgisayarda **Özet → iPhone'da Kullan** bölümündeki **QR kodu** iPhone kamerasıyla okutun.
 4. Telefonda açılan sayfada **Paylaş → Ana Ekrana Ekle** deyin ("Ev Ağım" simgesi oluşur).
 5. **Modem** sekmesinde modem parolanızı bir kez girin.
 
 > Program arka planda çalışır ve Windows açılınca kendiliğinden başlar (Ayarlar → **Windows ile başlat** ile kapatılır,
-> **`durdur.bat`** ile durdurulur). Bilgisayar kapalıyken "Ev Ağım" simgesi açılmaz;
+> Windows **Uygulamalar** listesinden kaldırılır). Yeni sürüm **Ayarlar → Güncelle** ile kurulur. Bilgisayar kapalıyken "Ev Ağım" simgesi açılmaz;
 > hız testi için internet adresini kullanabilirsiniz.
 
 ### 3. Evin dışından erişim
@@ -63,7 +63,7 @@ Yapay zekâya yalnızca ölçüm sayıları ve plan gider; ağ adı, IP, MAC ve 
 **QR okutamıyorum.** Bilgisayardaki **Özet → iPhone'da Kullan** ekranında yazan adresi (ör. `http://192.168.1.20:8080`) Safari'ye yazın.
 Modem işlemlerinde bir kez sorulan 6 haneli eşleştirme anahtarı da aynı ekranda yazar.
 
-**"Ev Ağım" simgesi açılmıyor.** Bilgisayar açık mı? (Emin değilseniz `baslat.bat` dosyasına yeniden çift tıklayın.) Telefon evdeki Wi-Fi'da mı?
+**"Ev Ağım" simgesi açılmıyor.** Bilgisayar açık mı? (Emin değilseniz masaüstündeki **Ağ Kontrol Merkezi** simgesine çift tıklayın.) Telefon evdeki Wi-Fi'da mı?
 Bilgisayarın adresi değiştiyse QR'ı yeniden okutun.
 
 **Modeme bağlanamıyor.** Kullanıcı adı EX20v'de çoğunlukla `user`'dır (Modem → Gelişmiş).

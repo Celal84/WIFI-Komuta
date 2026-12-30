@@ -26,6 +26,7 @@ from pydantic import BaseModel
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ai  # noqa: E402
 import credentials  # noqa: E402
+import guncelle  # noqa: E402
 import netsh_parser  # noqa: E402
 import netutil  # noqa: E402
 import remote  # noqa: E402
@@ -33,14 +34,13 @@ import router  # noqa: E402
 import speed  # noqa: E402
 import watch  # noqa: E402
 import winutil  # noqa: E402
+from yollar import DATA, FROZEN, ROOT  # noqa: E402
 
-VERSION = "1.5.1"
+VERSION = "1.6.0"
 APP_NAME = "EX20v Ağ Kontrol Merkezi"
 HOME_TITLE = "Ev Ağım"  # telefonda Ana Ekran simgesinin adı (internet sürümü: "Ağ Kontrol")
-AGENT_DIR = Path(__file__).resolve().parent
-ROOT = AGENT_DIR.parent
-DB_PATH = AGENT_DIR / "data" / "ex20v.db"
-CFG_PATH = AGENT_DIR / "data" / "config.json"
+DB_PATH = DATA / "ex20v.db"
+CFG_PATH = DATA / "config.json"
 PORT = int(os.environ.get("EX20V_PORT", "8080"))
 
 # Yalnızca bu kaynaklar ajanın yanıtlarını okuyabilir (diğer sitelerin cihaz listesini çekmesini engeller).
@@ -214,7 +214,7 @@ def health(request: Request):
         "router_host": CFG["router_host"], "router_configured": bool(CFG.get("router_password")),
         "router_pw_default": bool(CFG.get("router_password")) and credentials.is_default(CFG.get("router_user", ""), CFG.get("router_password", "")),
         "router_lib": router.AVAILABLE, "wifi_supported": netutil.IS_WIN,
-        "key_required": not _is_loopback(request), "watch": True, "remote": _is_remote(request),
+        "key_required": not _is_loopback(request), "desktop": FROZEN, "watch": True, "remote": _is_remote(request),
         "remote_enabled": bool(CFG.get("remote")),
     }
 
@@ -537,6 +537,33 @@ def api_autostart_set(body: Toggle, request: Request):
     return {"supported": True, "enabled": winutil.autostart()}
 
 
+@app.get("/api/update")
+def api_update():
+    if not FROZEN:
+        return {"supported": False}
+    try:
+        return {"supported": True, **guncelle.check(VERSION)}
+    except (OSError, ValueError):
+        raise HTTPException(502, "Sürüm bilgisi alınamadı. İnternet bağlantınızı denetleyin.") from None
+
+
+@app.post("/api/update")
+def api_update_install(request: Request):
+    """Yalnızca bu bilgisayardaki pencereden; adres istekten değil GitHub yanıtından alınır."""
+    if not _is_loopback(request):
+        raise HTTPException(403, "Güncelleme yalnızca bilgisayardaki programdan yapılabilir")
+    if not FROZEN:
+        raise HTTPException(400, "Yalnızca kurulu Windows programında desteklenir")
+    try:
+        info = guncelle.check(VERSION)
+        if not info["newer"]:
+            raise HTTPException(409, "Program zaten güncel")
+        guncelle.install(info["url"], DATA)
+    except (OSError, ValueError):
+        raise HTTPException(502, "Güncelleme indirilemedi. Biraz sonra yeniden deneyin.") from None
+    return {"ok": True}
+
+
 @app.post("/api/shutdown")
 def api_shutdown(request: Request):
     """Yalnızca aynı bilgisayardan (durdur.bat ve sürüm güncellemesi kullanır)."""
@@ -774,7 +801,7 @@ def stop_running() -> bool:
 
 
 def _log_to_file() -> None:
-    log = AGENT_DIR / "data" / "ajan.log"
+    log = DATA / "ajan.log"
     if log.exists() and log.stat().st_size > 1_000_000:
         log.unlink()
     sys.stdout = sys.stderr = open(log, "a", encoding="utf-8", buffering=1)  # noqa: SIM115
@@ -816,12 +843,14 @@ def main() -> None:
         CFG["autostart"] = True
         save_cfg(CFG)
         winutil.set_autostart(True)
+    elif FROZEN and winutil.run_value() and not winutil.autostart():
+        winutil.set_autostart(True)  # eski baslat.bat kaydını bu programa çevir
     threading.Thread(target=netutil.ensure_oui, daemon=True).start()
     WATCHER = watch.Watcher(db, modem_up, api_devices,
                             notify=lambda t, b: winutil.notify(t, b, f"http://localhost:{PORT}/"))
     WATCHER.start()
     if winutil.IS_WIN:
-        REMOTE = remote.Remote(app, AGENT_DIR / "data", VERSION, pair_secret)
+        REMOTE = remote.Remote(app, DATA, VERSION, pair_secret)
         REMOTE.keep_awake = CFG.get("keep_awake", True)
         if CFG.get("remote"):
             REMOTE.start()
