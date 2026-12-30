@@ -21,10 +21,12 @@ if not exist "agent\.venv\Scripts\python.exe" (
 echo Bagimliliklar kontrol ediliyor...
 "agent\.venv\Scripts\python.exe" -m pip install -q --disable-pip-version-check -r "agent\requirements.txt" || (echo [HATA] Paket kurulumu basarisiz & pause & exit /b 1)
 
-start "" /b cmd /c "timeout /t 3 >nul & start http://localhost:8080"
+start "" "agent\.venv\Scripts\pythonw.exe" "agent\server.py" --arka-plan
 echo.
+echo Program arka planda basliyor. Bu pencereyi kapatabilirsiniz; program calismaya devam eder
+echo ve Windows her acildiginda kendiliginden baslar (Ayarlar ekranindan kapatilabilir).
 echo Windows Guvenlik Duvari sorarsa "Ozel aglar" icin izin verin (telefondan erisim icin).
-echo Telefonda kullanmak icin: acilan sayfadaki QR kodu iPhone kamerasiyla okutun.
-echo Kapatmak icin bu pencereyi kapatin.
-"agent\.venv\Scripts\python.exe" "agent\server.py"
-pause
+echo Tamamen durdurmak icin: durdur.bat
+"agent\.venv\Scripts\python.exe" "agent\server.py" --bekle || (echo [HATA] Program baslamadi. Ayrinti: agent\data\ajan.log & pause & exit /b 1)
+start "" http://localhost:8080
+timeout /t 6 >nul

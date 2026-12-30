@@ -14,6 +14,7 @@ import sqlite3
 import sys
 import threading
 import time
+import urllib.request
 from pathlib import Path
 
 import uvicorn
@@ -26,8 +27,10 @@ import credentials  # noqa: E402
 import netsh_parser  # noqa: E402
 import netutil  # noqa: E402
 import router  # noqa: E402
+import watch  # noqa: E402
+import winutil  # noqa: E402
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 APP_NAME = "EX20v Ağ Kontrol Merkezi"
 HOME_TITLE = "Ev Ağım"  # telefonda Ana Ekran simgesinin adı (internet sürümü: "Ağ Kontrol")
 AGENT_DIR = Path(__file__).resolve().parent
@@ -97,6 +100,7 @@ def init_db() -> None:
 
 
 init_db()
+WATCHER: watch.Watcher | None = None  # main() içinde kurulur
 
 
 # ---------------------------------------------------------------- uygulama
@@ -139,7 +143,7 @@ def require_key(request: Request) -> None:
     if _is_loopback(request):
         return
     if request.headers.get("x-agent-key") != CFG["agent_key"]:
-        raise HTTPException(401, "Ajan anahtarı gerekli (baslat.bat penceresinde yazıyor)")
+        raise HTTPException(401, "Ajan anahtarı gerekli (bilgisayarda Özet → iPhone'da Kullan ekranında yazıyor)")
 
 
 def router_call(fn, *a, **kw):
@@ -162,7 +166,7 @@ def health(request: Request):
         "router_host": CFG["router_host"], "router_configured": bool(CFG.get("router_password")),
         "router_pw_default": bool(CFG.get("router_password")) and credentials.is_default(CFG.get("router_user", ""), CFG.get("router_password", "")),
         "router_lib": router.AVAILABLE, "wifi_supported": netutil.IS_WIN,
-        "key_required": not _is_loopback(request),
+        "key_required": not _is_loopback(request), "watch": True,
     }
 
 
@@ -194,9 +198,18 @@ class DeviceMeta(BaseModel):
     trusted: bool | None = None
 
 
+_scan_lock = threading.Lock()
+
+
 @app.get("/api/devices")
 def api_devices():
+    with _scan_lock:  # nöbetçi ile arayüz aynı anda taramasın
+        return scan_devices()
+
+
+def scan_devices() -> dict:
     now = time.time()
+    fresh = []
     found: dict[str, dict] = {}
     for d in netutil.scan(CFG["subnet"]):
         if d["mac"]:
@@ -224,6 +237,8 @@ def api_devices():
                 con.execute("INSERT INTO devices(mac, hostname, vendor, last_ip, first_seen, last_seen) VALUES(?,?,?,?,?,?)",
                             (mac, d.get("hostname", ""), vend, d.get("ip", ""), now, now))
                 k = {"name": "", "category": "", "trusted": 0, "first_seen": now}
+                if not d.get("self") and d.get("ip") != CFG["router_host"]:
+                    fresh.append({**d, "vendor": vend})
             else:
                 con.execute("UPDATE devices SET hostname=COALESCE(NULLIF(?,''),hostname), vendor=?, last_ip=?, last_seen=? WHERE mac=?",
                             (d.get("hostname", ""), vend, d.get("ip", ""), now, mac))
@@ -241,6 +256,8 @@ def api_devices():
                             "random_mac": netutil.is_random_mac(mac), "name": k["name"], "category": k["category"],
                             "trusted": bool(k["trusted"]), "first_seen": k["first_seen"], "last_seen": k["last_seen"],
                             "online": False, "self": False})
+    if fresh and WATCHER:
+        threading.Thread(target=WATCHER.new_devices, args=(fresh,), daemon=True).start()
     out.sort(key=lambda d: (not d["online"], tuple(int(x) for x in (d.get("ip") or "999.0.0.0").split("."))))
     return {"devices": out, "router": bool(router_info), "router_error": router_err,
             "can_block": bool(router_info and router_info.get("can_block")), "scanned_at": now}
@@ -435,6 +452,48 @@ def api_history_delete(mid: int):
     return {"ok": True}
 
 
+# ---------------------------------------------------------------- Ağ Nöbetçisi
+def modem_up() -> bool:
+    host = CFG["router_host"].split("//")[-1].split("/")[0].split(":")[0]
+    return netutil.ping(host, 2)["received"] > 0 or watch._tcp((host, 80), 2)
+
+
+@app.get("/api/watch")
+def api_watch(hours: float = 24):
+    if not WATCHER:
+        raise HTTPException(503, "Nöbetçi çalışmıyor")
+    return WATCHER.report(min(max(hours, 1), 24 * 90))
+
+
+@app.get("/api/autostart")
+def api_autostart():
+    return {"supported": winutil.IS_WIN, "enabled": winutil.autostart()}
+
+
+class Toggle(BaseModel):
+    enable: bool
+
+
+@app.post("/api/autostart")
+def api_autostart_set(body: Toggle, request: Request):
+    require_key(request)
+    if not winutil.IS_WIN:
+        raise HTTPException(400, "Yalnızca Windows'ta desteklenir")
+    winutil.set_autostart(body.enable)
+    return {"supported": True, "enabled": winutil.autostart()}
+
+
+@app.post("/api/shutdown")
+def api_shutdown(request: Request):
+    """Yalnızca aynı bilgisayardan (durdur.bat ve sürüm güncellemesi kullanır)."""
+    if not _is_loopback(request):
+        raise HTTPException(403, "Yalnızca ajanın çalıştığı bilgisayardan kapatılabilir")
+    if WATCHER:
+        WATCHER.stop()
+    threading.Timer(0.5, lambda: os._exit(0)).start()
+    return {"ok": True}
+
+
 # ---------------------------------------------------------------- arayüz dosyaları
 @app.get("/{path:path}")
 def static(path: str):
@@ -462,15 +521,80 @@ def static(path: str):
     return FileResponse(f, headers=headers)
 
 
+def _local(path: str, post: bool = False) -> dict | None:
+    """Bu bilgisayarda zaten çalışan ajana istek atar; yoksa None."""
+    req = urllib.request.Request(f"http://127.0.0.1:{PORT}{path}", method="POST" if post else "GET")
+    try:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=3) as r:
+            return json.loads(r.read())
+    except (OSError, ValueError):
+        return None
+
+
+def stop_running() -> bool:
+    """Çalışan ajanı kapatır. Kapandıysa ya da zaten çalışmıyorsa True."""
+    if not _local("/api/health"):
+        return True
+    _local("/api/shutdown", post=True)
+    for _ in range(20):
+        time.sleep(0.3)
+        if not _local("/api/health"):
+            return True
+    return False
+
+
+def _log_to_file() -> None:
+    log = AGENT_DIR / "data" / "ajan.log"
+    if log.exists() and log.stat().st_size > 1_000_000:
+        log.unlink()
+    sys.stdout = sys.stderr = open(log, "a", encoding="utf-8", buffering=1)  # noqa: SIM115
+
+
 def main() -> None:
+    global WATCHER
+    background = "--arka-plan" in sys.argv
+    if background:
+        _log_to_file()  # pythonw'da konsol yoktur
+    if "--durdur" in sys.argv:
+        print("  Yardımcı program durduruldu." if stop_running() else "  Durdurulamadı.")
+        return
+    if "--bekle" in sys.argv:  # baslat.bat: arka plandaki program hazır olana kadar bekle
+        for _ in range(60):
+            if (_local("/api/health") or {}).get("version") == VERSION:
+                return
+            time.sleep(1)
+        sys.exit(1)
+    running = _local("/api/health")
+    if running and running.get("version") == VERSION:
+        print("  Yardımcı program zaten çalışıyor.")
+        return
+    if not stop_running():
+        print("  Eski sürüm hâlâ açık. Eski baslat.bat penceresini kapatıp yeniden deneyin.")
+        sys.exit(1)
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:  # nöbet başlamadan önce kapıyı al: aynı anda iki kopya kayıt yazmasın
+        if winutil.IS_WIN:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        else:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(("0.0.0.0", PORT))
+    except OSError:
+        print(f"  {PORT} numaralı bağlantı noktasını başka bir program kullanıyor.")
+        sys.exit(1)
+    if winutil.IS_WIN and background and "autostart" not in CFG:
+        # İlk kurulumda açık gelir; Ayarlar'dan kapatılırsa bir daha kendiliğinden açılmaz.
+        CFG["autostart"] = True
+        save_cfg(CFG)
+        winutil.set_autostart(True)
     threading.Thread(target=netutil.ensure_oui, daemon=True).start()
+    WATCHER = watch.Watcher(db, modem_up, api_devices,
+                            notify=lambda t, b: winutil.notify(t, b, f"http://localhost:{PORT}/"))
+    WATCHER.start()
     ip = netutil.local_ip(CFG["router_host"])
-    print(f"\n  {APP_NAME} ajanı v{VERSION}")
+    print(f"\n  {APP_NAME} ajanı v{VERSION}  ·  {time.strftime('%d.%m.%Y %H:%M')}")
     print(f"  Bu bilgisayar : http://localhost:{PORT}")
     print(f"  Telefon       : açılan sayfadaki QR kodu okutun  (veya http://{ip}:{PORT})")
-    print(f"  Eşleştirme anahtarı: {CFG['agent_key']}  (QR okutulursa gerekmez)")
-    print("  Telefondan kullanmak için bu pencere açık kalmalı.\n")
-    uvicorn.run(app, host="0.0.0.0", port=PORT, log_level="warning")
+    uvicorn.Server(uvicorn.Config(app, log_level="warning")).run(sockets=[sock])
 
 
 if __name__ == "__main__":
