@@ -146,11 +146,13 @@ class Remote:
             return False
 
     def _run(self, gen: int) -> None:
+        wait = 10
         while self._gen == gen:
             if not self._ensure_exe():
                 time.sleep(60)
                 continue
             self.status, self.ready, self.url = "Tünel açılıyor", False, None
+            began, err, opened = time.time(), "", False
             try:
                 p = self._proc = subprocess.Popen(
                     [str(self.exe), "tunnel", "--no-autoupdate", "--protocol", "http2", "--url", f"http://127.0.0.1:{self.port}"],
@@ -160,16 +162,24 @@ class Remote:
                     p.kill()
                 bind_to_job(p)
                 for line in p.stdout:
+                    if " ERR " in line:
+                        err = line.split(" ERR ", 1)[1].strip()[:160]
                     m = URL_RE.search(line)
+                    opened = opened or bool(m)
                     if m and not self.url and self._gen == gen:
                         self.url = m.group(0)
                         threading.Thread(target=self._monitor, args=(self.url, gen), daemon=True).start()
                 p.wait()
             except OSError as e:
-                print(f"  Tünel hatası: {e}", flush=True)
+                err = str(e)
             if self._gen == gen:
-                self.status, self.ready, self.url = "Tünel koptu, yeniden açılıyor", False, None
-                time.sleep(10)
+                # Hiç açılamıyorsa bekleme katlanır (en çok 10 dk); Cloudflare'i boş yere yormaz
+                wait = 10 if opened and time.time() - began > 60 else min(wait * 2, 600)
+                self.status = "Tünel koptu, yeniden açılıyor" if opened else f"Tünel açılamadı, {wait} saniye sonra yeniden denenecek"
+                self.ready, self.url = False, None
+                if err:
+                    print(f"  Tünel hatası: {err}", flush=True)
+                time.sleep(wait)
 
     def _reachable(self, url: str) -> bool | None:
         """True: açık, False: bozuk/henüz yok, None: internet yok ya da karar verilemedi."""
@@ -206,8 +216,8 @@ class Remote:
                 if (self.ready and fails >= 3) or (not self.ready and time.time() - started > UNVERIFIED_LIMIT):
                     self._kill()  # _run yeni adres alır
                     return
-            if time.time() - last > HEARTBEAT and self.publish(url):
-                last = time.time()
+            if time.time() - last > HEARTBEAT:  # başarısız duyuru 5 dk sonra yinelenir
+                last = time.time() if self.publish(url) else time.time() - HEARTBEAT + 300
             time.sleep(60 if self.ready else 15)
 
     def publish(self, url: str) -> bool:

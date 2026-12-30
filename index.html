@@ -353,7 +353,7 @@ th:first-child,td:first-child{text-align:left;max-width:9.5rem;overflow:hidden;t
    EX20v Ağ Kontrol Merkezi — tek dosya PWA (derleme yok, harici çerçeve yok)
    Sürüm 4 yerde birlikte güncellenir: VERSION dosyası, bu dosya, agent/server.py, sw.js
    ===================================================================== */
-const VERSION = '1.5.0';
+const VERSION = '1.5.1';
 const APP = 'EX20v Ağ Kontrol Merkezi';
 const GATEWAY = '192.168.1.1';
 const CF = 'https://speed.cloudflare.com';
@@ -361,6 +361,7 @@ const AGENT_PORT = 8080;
 const REPO = 'https://github.com/Celal84/WIFI-Komuta';
 const CHART_JS = 'https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js';
 const QR_JS = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
+const SRI = { [CHART_JS]: 'sha384-9nhczxUqK87bcKHh20fSQcTGD4qq5GhayNYSYWqwBkINBhOfQLg/P5HG5lF1urn4', [QR_JS]: 'sha384-8FWZA6BGMXhsfO+BLtrJK0We6gg5o1JyO8xQm6peWDEUs17ACA5ziE/NIAkl9z2k' }; // dosya değişirse yüklenmez
 const MV = 2; // ölçüm yöntemi sürümü (2: sunucu işlem süresi tam düşülür)
 
 /* Modem menü yolları [Türkçe, İngilizce] — firmware farklıysa yalnızca burayı düzeltin. */
@@ -440,7 +441,7 @@ const isStandalone = navigator.standalone === true || matchMedia('(display-mode:
 const scripts = {};
 function loadScript(src) {
   return scripts[src] || (scripts[src] = new Promise((res, rej) => {
-    const s = document.createElement('script'); s.src = src; s.onload = res;
+    const s = document.createElement('script'); s.integrity = SRI[src]; s.crossOrigin = 'anonymous'; s.src = src; s.onload = res;
     s.onerror = () => { delete scripts[src]; s.remove(); rej(new Error('Yüklenemedi')); };
     document.head.appendChild(s);
   }));
@@ -510,7 +511,7 @@ async function guarded(fn, opts) {
   if (typeof fn === 'string') { const path = fn; fn = () => api(path, opts); }
   try { return await fn(); }
   catch (e) {
-    if (e.status !== 401) throw e;
+    if (e.status !== 401 || e.pair) throw e; // e.pair: eşleşme sıfırlanmış, 6 haneli anahtar işe yaramaz
     const k = await askKey();
     if (!k) throw Object.assign(new Error('Anahtar girilmedi'), { silent: true });
     S.settings.key = k; saveSettings();
@@ -599,6 +600,7 @@ async function detectNow(quiet) {
   const cands = agentCandidates(), infos = await Promise.all(cands.map(u => probe(u))), i = infos.findIndex(Boolean);
   S.agent = i >= 0 ? { base: cands[i], info: infos[i] } : await findRemote();
   if (quiet && !S.agent) { const was = S.checking; S.checking = false; if (was || (S.tab === 'ozet' && !S.page)) render(); return; }
+  S.speedError = null; if (S.speed && S.speed.running) S.speed = null; // yarım kalan ölçüm takibi baştan başlasın
   S.pwDefault = !!(S.agent && S.agent.info.router_pw_default);
   if (S.agent && !S.agent.info.key_required) { // ajanın çalıştığı bilgisayardayız: anahtarı al (QR için)
     try { const k = await (await fetch(S.agent.base + '/api/key', { cache: 'no-store' })).json(); if (k.key) { S.pcKey = k.key; S.settings.key = k.key; saveSettings(); } } catch { }
@@ -619,7 +621,7 @@ async function api(path, opts = {}) {
     throw new Error('Bilgisayara ulaşılamadı (bilgisayar açık mı?)');
   }
   let body = null; try { body = await r.json(); } catch { }
-  if (!r.ok) { const e = new Error((body && (body.detail || body.error)) || `Hata ${r.status}`); e.status = r.status; e.body = body; throw e; }
+  if (!r.ok) { const e = new Error((body && (body.detail || body.error)) || `Hata ${r.status}`); e.status = r.status; e.body = body; if (r.status === 401 && S.agent && S.agent.token) { e.pair = true; S.agent = null; setTimeout(reconnectSoon, 500); } throw e; }
   return body;
 }
 
@@ -1113,7 +1115,7 @@ function openMeasure(i) {
 }
 async function delHistory(i) {
   const m = S.history[i]; if (!m) return;
-  if (S.agent && m.id != null) { try { await api(`/api/history/${m.id}`, { method: 'DELETE' }); } catch (e) { return fail(e, 'Silinemedi'); } }
+  if (S.agent && m.id != null) { try { await guarded(`/api/history/${m.id}`, { method: 'DELETE' }); } catch (e) { return fail(e, 'Silinemedi'); } }
   else store.set('history', store.get('history', []).filter(x => x.ts !== m.ts));
   if (S.last && S.last.ts === m.ts) { S.last = null; store.set('last', null); }
   closeSheet(); await loadHistory(); render(); toast('Kayıt silindi');
@@ -1200,11 +1202,11 @@ function openDevice(mac) {
 }
 async function saveDevice(mac) {
   const body = { name: $('#ed-name').value.trim(), category: $('#ed-cat').value, trusted: $('#ed-trust').getAttribute('aria-checked') === 'true' };
-  try { await api(`/api/devices/${encodeURIComponent(mac)}`, { method: 'PUT', body: JSON.stringify(body) }); Object.assign(findDev(mac), body); closeSheet(); render(); toast('Kaydedildi'); }
+  try { await guarded(`/api/devices/${encodeURIComponent(mac)}`, { method: 'PUT', body: JSON.stringify(body) }); Object.assign(findDev(mac), body); closeSheet(); render(); toast('Kaydedildi'); }
   catch (e) { fail(e, 'Kaydedilemedi'); }
 }
 async function forgetDevice(mac) {
-  try { await api(`/api/devices/${encodeURIComponent(mac)}`, { method: 'DELETE' }); S.devices.devices = S.devices.devices.filter(d => d.mac !== mac); closeSheet(); render(); toast('Listeden kaldırıldı'); }
+  try { await guarded(`/api/devices/${encodeURIComponent(mac)}`, { method: 'DELETE' }); S.devices.devices = S.devices.devices.filter(d => d.mac !== mac); closeSheet(); render(); toast('Listeden kaldırıldı'); }
   catch (e) { fail(e); }
 }
 async function blockDevice(mac) {
@@ -1459,7 +1461,7 @@ function vAyarlar() {
   const s = S.settings, a = S.agent;
   return `
   <div class="sec">Bağlantı</div><section class="card flush">
-    ${rowBtn("openPage('baglan')", a ? 'plug-zap' : 'cloud', a ? 'ok' : '', a ? 'Yerel Ajan Bağlı' : S.checking ? 'Aranıyor…' : 'Bulut/Tarayıcı Modu', a ? `${esc(a.info.hostname)} · tam kontrol` : 'Eşleştirmek için dokunun')}
+    ${rowBtn("openPage('baglan')", a ? 'plug-zap' : 'cloud', a ? 'ok' : '', a ? (a.token ? 'Uzaktan Bağlı' : 'Yerel Ajan Bağlı') : S.checking ? 'Aranıyor…' : 'Bulut/Tarayıcı Modu', a ? `${esc(a.info.hostname)} · tam kontrol` : 'Eşleştirmek için dokunun')}
     ${a && !a.info.key_required ? rowBtn("openPage('baglan')", 'qr-code', 'violet', "iPhone'da Kullan", 'Eşleştirme QR kodunu göster') : ''}
     ${S.remote && a ? `<div class="row"><span class="bi">${ic('power')}</span><span class="grow"><span class="t">Bilgisayar uyumasın</span><span class="s wrapx">Her yerden erişim açıkken, prize takılıyken. Ekran yine kapanabilir</span></span><button class="sw" role="switch" aria-label="Bilgisayar uyumasın" aria-checked="${!!S.remote.keep_awake}" onclick="setRemote({keep_awake:${!S.remote.keep_awake}})"></button></div>` : ''}
     ${!a || a.token ? rowBtn('enterPair()', 'link', s.pair ? 'ok' : '', 'Eşleştirme Bağlantısı', s.pair ? 'Kayıtlı · değiştirmek için dokunun' : 'QR okutamıyorsanız yapıştırın') : ''}
@@ -1660,7 +1662,7 @@ function pHizlan() {
     ${row('İndirme', m.down, 'Mbps', o.down, true, 1)}${row('Yükleme', m.up, 'Mbps', o.up, true, 1)}
     ${row('İnternet tepki süresi', m.ping, 'ms', o.ping, false)}${row('İndirirken', m.down_ping, 'ms', o.down_ping, false)}${row('Yüklerken', m.up_ping, 'ms', o.up_ping, false)}
     ${row('Modem tepki süresi', m.gw_ping, 'ms', o.gw_ping, false)}
-    ${m.wifi ? `<div><span>Wi-Fi</span><b>${esc(m.wifi.band)} GHz · ${num(m.wifi.link)} Mbps · sinyal %${num(m.wifi.signal)}</b></div>` : '<div><span>Bağlantı</span><b>Kablolu ya da Wi-Fi bilgisi yok</b></div>'}</div>
+    ${m.wifi ? `<div><span>Wi-Fi</span><b>${esc(m.wifi.band)} GHz · ${num(m.wifi.link)} Mbps · sinyal %${num(m.wifi.signal)}</b></div>` : `<div><span>Bağlantı</span><b>${m.path === 'kablo' ? 'Kablolu' : m.path === 'wifi' ? 'Wi-Fi, ayrıntı okunamadı' : 'Kablolu ya da Wi-Fi bilgisi yok'}</b></div>`}</div>
   <p class="note">${ic('info')}<span>Ölçüm evdeki bilgisayarın yaşadığını gösterir; telefonun hızı farklı olabilir. Tek ölçüm yanıltabilir, karar vermeden önce farklı saatlerde yineleyin.</span></p>`;
 }
 
@@ -1683,7 +1685,7 @@ function pKimin() {
 }
 async function saveKimin(mac, category) {
   const d = findDev(mac), name = $('#kim-ad').value.trim(), body = { name: name || d.name, category, trusted: true };
-  try { await api(`/api/devices/${encodeURIComponent(mac)}`, { method: 'PUT', body: JSON.stringify(body) }); Object.assign(d, body); render(); toast('Kaydedildi'); }
+  try { await guarded(`/api/devices/${encodeURIComponent(mac)}`, { method: 'PUT', body: JSON.stringify(body) }); Object.assign(d, body); render(); toast('Kaydedildi'); }
   catch (e) { fail(e, 'Kaydedilemedi'); }
 }
 

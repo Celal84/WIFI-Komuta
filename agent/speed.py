@@ -161,19 +161,22 @@ def build_plan(m: dict, plan_down: float = 0) -> list[dict]:
     if w and w["signal"] is not None and w["signal"] < 60:
         add(85, "sinyal", "Wi-Fi sinyalini güçlendirin", f"Bilgisayardaki sinyal %{w['signal']} (iyi: %70 üstü).",
             ["Modemi evin ortasına, yüksek ve açık bir yere koyun.", "Metal dolap, mikrodalga ve televizyondan uzak tutun.", "Uzak oda için kablolu bağlanan bir erişim noktası ekleyin."], "Ev")
-    if link_limit and w["band"] != "2.4":
+    wireless = bool(w) or m.get("path") == "wifi"
+    # Ev içi bağlantı aklanmadan hat suçlanmaz: kablo ya da hızı ve sinyali okunmuş, yeterli Wi-Fi gerekir
+    home_ok = m.get("path") == "kablo" or bool(w and link and (w["signal"] or 0) >= 60)
+    if link_limit and w["band"] != "2.4" and (short or not plan_down):
         old = w["ap_ax"] and w["radio"] and "ax" not in w["radio"] and "be" not in w["radio"]
         why = f"Bilgisayar modeme {n(link)} Mbps ile bağlı, ölçülen indirme {n(down, 1)} Mbps. Wi-Fi'da bağlantı hızının genelde yarısı ile üçte ikisi kullanılabildiğinden sınır burası görünüyor."
         if old:
             why += f" Modem Wi-Fi 6 yayınlıyor, bilgisayarın Wi-Fi kartı eski ({w['radio']})."
-        add(90 if short or not plan_down else 40, "baglanti", "Bilgisayarı kabloyla bağlayın" + (" ya da Wi-Fi kartını yenileyin" if old else ""), why,
+        add(90, "baglanti", "Bilgisayarı kabloyla bağlayın" + (" ya da Wi-Fi kartını yenileyin" if old else ""), why,
             ["Önce bilgisayarı kabloyla modeme bağlayıp yeniden ölçün.", "Hız belirgin artarsa sınır Wi-Fi'dır: kabloyu kalıcı yapın" + (" ya da Wi-Fi 6 (AX) kart/USB adaptör takın." if old else "."),
              "Hız aynı kalırsa sınır internet hattıdır."], "Bilgisayar")
     gw_bad = (m.get("gw_loss") or 0) > 2 or (m.get("gw_ping") or 0) > 20 or (m.get("gw_jitter") or 0) > 15
     if gw_bad:
-        add(82, "parazit", "Evdeki kablosuz bağlantıyı düzeltin" if w else "Modem ile bilgisayar arasını denetleyin",
+        add(82, "parazit", "Evdeki kablosuz bağlantıyı düzeltin" if wireless else "Modem ile bilgisayar arasını denetleyin",
             f"Modem ortalama {n(m['gw_ping'], 1)} ms'de yanıt veriyor, dalgalanma {n(m['gw_jitter'] or 0, 1)} ms, kayıp %{n(m['gw_loss'] or 0, 1)}. Sorun internet hattından önce, evin içinde.",
-            ["Kanal önerisini uygulayın.", "Modemi yeniden başlatın.", "Aynı ölçümü modemin yanında tekrarlayın."] if w else ["Ağ kablosunu değiştirin.", "Modemde başka bir bağlantı noktası deneyin."], "Ev", "kanal" if w else None)
+            ["Kanal önerisini uygulayın.", "Modemi yeniden başlatın.", "Aynı ölçümü modemin yanında tekrarlayın."] if wireless else ["Ağ kablosunu değiştirin.", "Modemde başka bir bağlantı noktası deneyin."], "Ev", "kanal" if wireless else None)
     if w and w.get("ch24") and w["best24"] != w["ch24"] and w["rivals24"] - w["best_rivals24"] >= 2:
         add(45, "kanal24", f"2.4 GHz kanalını {w['best24']} yapın", f"Kullandığınız {w['ch24']}. kanalda {w['rivals24']} komşu ağ var, {w['best24']}. kanalda {w['best_rivals24']}. 2.4 GHz kullanan cihazları (akıllı ev, eski telefon) etkiler.",
             ["Modemde kablosuz ayarlarını açın.", f"2.4 GHz kanalını Otomatik yerine {w['best24']} seçin.", "Kanal genişliğini 20 MHz yapıp kaydedin."], "Modem", "kanal")
@@ -181,15 +184,23 @@ def build_plan(m: dict, plan_down: float = 0) -> list[dict]:
         lp, idle = m.get(f"{key}_ping"), m.get("ping")
         if lp is None or idle is None or lp - idle <= 50:
             continue
-        rise, gwr = lp - idle, (m.get(f"{key}_gw_ping") or 0) - (m.get("gw_ping") or 0)
+        if m.get(f"{key}_gw_ping") is None or m.get("gw_ping") is None:
+            continue  # gecikmenin evde mi hatta mı arttığı bilinmiyor
+        rise, gwr = lp - idle, m[f"{key}_gw_ping"] - m["gw_ping"]
         if gwr > rise * 0.5:
+            if not wireless or any(a["id"] == "yuk-wifi" for a in acts):
+                continue
             add(70, "yuk-wifi", "Yoğunlukta takılmanın kaynağı Wi-Fi", f"Veri {name} gecikme {n(rise)} ms artıyor ve artışın {n(gwr)} ms'si bilgisayar ile modem arasında.",
                 ["Oyun ve görüşme yapılan cihazı kabloyla bağlayın.", "Büyük indirmeleri 5 GHz'e bağlı cihazda yapın."], "Ev")
         else:
             lim = "İndirme" if key == "down" else "Yükleme"
             add(75 if rise > 150 else 55, f"qos-{key}", f"QoS ile {lim.lower()} sınırı koyun", f"Veri {name} gecikme {n(idle)} ms'den {n(lp)} ms'ye çıkıyor; görüşme ve oyun bu sırada takılır.",
                 ["Modemde QoS menüsünü açın.", f"{lim} sınırına {n(spd * 0.9)} Mbps yazın (ölçülen hızın %90'ı).", "Kaydedip yeniden ölçün. En yüksek hız biraz düşer, takılma azalır."], "Modem", "qos")
-    if short and not link_limit and not gw_bad and not (w and w["band"] == "2.4"):
+    suspect = link_limit or gw_bad or bool(w and (w["band"] == "2.4" or (w["signal"] is not None and w["signal"] < 60)))
+    if short and not suspect and not home_ok:
+        add(78, "kablo-olc", "Hızı bir kez de kabloyla ölçün", f"Paketiniz {n(plan_down)} Mbps, ölçülen {n(down, 1)} Mbps. Bilgisayarın modeme bağlantı bilgisi okunamadığından yavaşlığın evde mi hatta mı olduğu belli değil.",
+            ["Bilgisayarı kabloyla modeme bağlayıp yeniden ölçün.", "Hız artarsa sorun Wi-Fi'dadır.", "Hız aynı kalırsa sağlayıcıdan hat kontrolü isteyin."], "Bilgisayar")
+    if short and not suspect and home_ok:
         add(78, "hat", "Servis sağlayıcıya hız kaydı açtırın", f"Paketiniz {n(plan_down)} Mbps, ölçülen {n(down, 1)} Mbps (%{n(100 * down / plan_down)}). Ev içi bağlantı bunu açıklamıyor.",
             ["Başka cihazlar indirme yapmazken bir kez daha ölçün.", "Mümkünse kabloyla ölçün; sağlayıcı bunu ister.", "Sonuç aynıysa ölçümü ve kesinti kaydını iletip hat kontrolü isteyin."], "Sağlayıcı")
     out = m.get("outages") or {}

@@ -5,6 +5,7 @@ API + arayüz: http://<PC-IP>:8080
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import platform
@@ -33,7 +34,7 @@ import speed  # noqa: E402
 import watch  # noqa: E402
 import winutil  # noqa: E402
 
-VERSION = "1.5.0"
+VERSION = "1.5.1"
 APP_NAME = "EX20v Ağ Kontrol Merkezi"
 HOME_TITLE = "Ev Ağım"  # telefonda Ana Ekran simgesinin adı (internet sürümü: "Ağ Kontrol")
 AGENT_DIR = Path(__file__).resolve().parent
@@ -56,6 +57,8 @@ STATIC = {"": "index.html", "index.html": "index.html", "manifest.json": "manife
 
 
 # ---------------------------------------------------------------- yapılandırma
+SECRET_FIELDS = ("router_password", "pair_secret")  # diskte Windows hesabına bağlı şifreli durur
+
 def load_cfg() -> dict:
     cfg = {}
     if CFG_PATH.exists():
@@ -63,7 +66,12 @@ def load_cfg() -> dict:
             cfg = json.loads(CFG_PATH.read_text(encoding="utf-8"))
         except ValueError:
             cfg = {}
-    changed = False
+    changed = any(k in cfg for k in SECRET_FIELDS)  # 1.5.0 ve öncesinin düz metin kaydı: şifreleyerek yeniden yaz
+    for k, v in (cfg.pop("sealed", None) or {}).items():
+        try:
+            cfg[k] = ai.unseal(v)
+        except (ai.AIError, ValueError):
+            print(f"  Kayıtlı {k} okunamadı, yeniden girilmesi gerekir.", flush=True)
     if not cfg.get("agent_key"):
         cfg["agent_key"] = f"{secrets.randbelow(10**6):06d}"
         changed = True
@@ -77,7 +85,9 @@ def load_cfg() -> dict:
 
 def save_cfg(cfg: dict) -> None:
     CFG_PATH.parent.mkdir(exist_ok=True)
-    CFG_PATH.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+    out = {k: v for k, v in cfg.items() if k not in SECRET_FIELDS}
+    out["sealed"] = {k: ai.seal(cfg[k]) for k in SECRET_FIELDS if cfg.get(k)}
+    CFG_PATH.write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 CFG = load_cfg()
@@ -116,6 +126,8 @@ app = FastAPI(title=APP_NAME, version=VERSION, docs_url="/api/docs", openapi_url
 @app.middleware("http")
 async def cors(request: Request, call_next):
     origin = request.headers.get("origin")
+    if not _is_remote(request) and not _host_ok(request.headers.get("host", "")):
+        return JSONResponse(status_code=403, content={"detail": "Bu adresten erişime izin yok"})
     ok = origin in ALLOWED_ORIGINS or (origin and _same_host(origin, request))
     if request.method == "OPTIONS" and request.headers.get("access-control-request-method"):
         resp = Response(status_code=204 if ok else 403)
@@ -140,6 +152,16 @@ async def cors(request: Request, call_next):
     return resp
 
 
+def _host_ok(host: str) -> bool:
+    """DNS rebinding koruması: yalnızca IP, localhost ya da noktasız/.local bilgisayar adı. İnternet alan adları reddedilir."""
+    name = host.rsplit(":", 1)[0] if not host.endswith("]") else host
+    name = name.strip("[]").rstrip(".").lower()
+    try:
+        ipaddress.ip_address(name)
+        return True
+    except ValueError:
+        return bool(name) and ("." not in name or name.endswith((".local", ".localhost")))
+
 def _same_host(origin: str, request: Request) -> bool:
     return origin.rstrip("/") == f"{request.url.scheme}://{request.headers.get('host', '')}"
 
@@ -155,11 +177,20 @@ def _is_loopback(request: Request) -> bool:
     return (request.client.host if request.client else "") in ("127.0.0.1", "::1", "localhost")
 
 
+KEY_TRIES, KEY_LOCK = 10, 300
+_bad_keys: dict[str, list[float]] = {}
+
 def require_key(request: Request) -> None:
     """Modemi değiştiren işlemler anahtar ister. Aynı PC'den (localhost) gelen isteklerde gerekmez."""
     if _is_loopback(request) or _is_remote(request):  # uzak istek zaten belirteçle doğrulandı
         return
-    if request.headers.get("x-agent-key") != CFG["agent_key"]:
+    given, ip, now = request.headers.get("x-agent-key"), request.client.host if request.client else "", time.time()
+    bad = [t for t in _bad_keys.get(ip, []) if now - t < KEY_LOCK]
+    if len(bad) >= KEY_TRIES:
+        raise HTTPException(429, "Çok fazla yanlış anahtar denendi. 5 dakika sonra yeniden deneyin.")
+    if given != CFG["agent_key"]:
+        if given:
+            _bad_keys[ip] = [*bad, now]
         raise HTTPException(401, "Ajan anahtarı gerekli (bilgisayarda Özet → iPhone'da Kullan ekranında yazıyor)")
 
 
@@ -282,7 +313,8 @@ def scan_devices() -> dict:
 
 
 @app.put("/api/devices/{mac}")
-def api_device_update(mac: str, meta: DeviceMeta):
+def api_device_update(mac: str, meta: DeviceMeta, request: Request):
+    require_key(request)
     mac = netutil.norm_mac(mac)
     with db() as con:
         if not con.execute("SELECT 1 FROM devices WHERE mac=?", (mac,)).fetchone():
@@ -297,7 +329,8 @@ def api_device_update(mac: str, meta: DeviceMeta):
 
 
 @app.delete("/api/devices/{mac}")
-def api_device_delete(mac: str):
+def api_device_delete(mac: str, request: Request):
+    require_key(request)
     with db() as con:
         con.execute("DELETE FROM devices WHERE mac=?", (netutil.norm_mac(mac),))
     return {"ok": True}
@@ -466,7 +499,8 @@ async def api_history_add(request: Request):
 
 
 @app.delete("/api/history/{mid}")
-def api_history_delete(mid: int):
+def api_history_delete(mid: int, request: Request):
+    require_key(request)
     with db() as con:
         con.execute("DELETE FROM measurements WHERE id=?", (mid,))
     return {"ok": True}
@@ -577,10 +611,12 @@ class SpeedStart(BaseModel):
 
 def _speed_job(plan_down: float) -> None:
     try:
-        w = api_wifi() if netutil.IS_WIN else None
+        path = netutil.route_kind()
+        w = api_wifi() if netutil.IS_WIN and path != "kablo" else None  # trafik kablodansa Wi-Fi bilgisi yanıltır
         outs = WATCHER.report(168)["outages"] if WATCHER else []
         m = speed.measure(CFG["router_host"], w if isinstance(w, dict) and w["interface"].get("connected") else None, outs,
                           lambda t: SPEED.update(step=t))
+        m["path"] = path or ("wifi" if m["wifi"] else None)
         if m["down"] is None and m["ping"] is None:
             raise RuntimeError("İnternete ulaşılamadı")
         data = {"m": m, "plan_down": plan_down, "plan": speed.build_plan(m, plan_down)}
