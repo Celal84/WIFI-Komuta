@@ -13,7 +13,8 @@ Tamamen Türkçe, kurulum gerektirmez; Ana Ekrana eklenince uygulama gibi açıl
 | 0–100 ağ sağlık puanı ve sade Türkçe öneriler | ✅ | ✅ |
 | Modem ayar rehberi (kanal, DNS, QoS hesaplayıcı) | ✅ | ✅ |
 | Test geçmişi ve öncesi/sonrası karşılaştırma | ✅ | ✅ |
-| Bağlı cihazlar, bilinmeyen cihaz uyarısı | — | ✅ |
+| Bağlı cihazlar, bilinmeyen cihaz uyarısı, "Bu kimin?" ile tanıtma | — | ✅ |
+| **Ağ Nöbetçisi:** internet kesintilerini saatiyle kaydeder, yeni cihazı bildirir | — | ✅ |
 | **Modem kontrolü:** Wi-Fi ve misafir ağını aç/kapat, yeniden başlat | — | ✅ |
 | **Ağ Doktoru + Tek Tuşla Optimize:** sorunları bulur, güvenli olanları otomatik uygular | kısmi (rehber) | ✅ |
 | **Varsayılan şifreyle modem girişi** (markaya göre) | — | ✅ |
@@ -39,15 +40,16 @@ Bu yüzden evdeki Windows bilgisayarda küçük bir yardımcı program çalış�
 4. Telefonda açılan sayfada **Paylaş → Ana Ekrana Ekle** deyin ("Ev Ağım" simgesi oluşur).
 5. **Modem** sekmesinde modem parolanızı bir kez girin.
 
-> `baslat.bat` penceresi açık kaldığı sürece telefon tam kontrol sağlar. Pencere kapalıyken "Ev Ağım" simgesi açılmaz;
+> Program arka planda çalışır ve Windows açılınca kendiliğinden başlar (Ayarlar → **Windows ile başlat** ile kapatılır,
+> **`durdur.bat`** ile durdurulur). Bilgisayar kapalıyken "Ev Ağım" simgesi açılmaz;
 > hız testi için internet adresini kullanabilirsiniz.
 
 ## Sık sorulanlar
 
-**QR okutamıyorum.** `baslat.bat` penceresinde yazan adresi (ör. `http://192.168.1.20:8080`) Safari'ye yazın.
-Modem işlemlerinde bir kez sorulan 6 haneli eşleştirme anahtarı da aynı pencerede yazar.
+**QR okutamıyorum.** Bilgisayardaki **Özet → iPhone'da Kullan** ekranında yazan adresi (ör. `http://192.168.1.20:8080`) Safari'ye yazın.
+Modem işlemlerinde bir kez sorulan 6 haneli eşleştirme anahtarı da aynı ekranda yazar.
 
-**"Ev Ağım" simgesi açılmıyor.** Bilgisayar ve `baslat.bat` açık mı? Telefon evdeki Wi-Fi'da mı?
+**"Ev Ağım" simgesi açılmıyor.** Bilgisayar açık mı? (Emin değilseniz `baslat.bat` dosyasına yeniden çift tıklayın.) Telefon evdeki Wi-Fi'da mı?
 Bilgisayarın adresi değiştiyse QR'ı yeniden okutun.
 
 **Modeme bağlanamıyor.** Kullanıcı adı EX20v'de çoğunlukla `user`'dır (Modem → Gelişmiş).

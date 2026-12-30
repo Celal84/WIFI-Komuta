@@ -177,16 +177,27 @@ _oui: dict[str, str] = {}
 _oui_lock = threading.Lock()
 
 
+def parse_manuf(text: str) -> dict[str, str]:
+    """'14:5D:34   <TAB>Kısa<TAB>Uzun' satırları; sütunlar boşlukla doldurulmuş olabilir.
+    /28 ve /36 bloklar 'AA:BB:CC:D' ve 'AA:BB:CC:DD:E' anahtarıyla saklanır."""
+    out = {}
+    for line in text.splitlines():
+        if not line or line.startswith("#"):
+            continue
+        parts = [x.strip() for x in line.split("\t")]
+        if len(parts) < 2:
+            continue
+        prefix, _, bits = parts[0].upper().partition("/")
+        size = {"": 8, "24": 8, "28": 10, "36": 13}.get(bits)
+        if size and len(prefix) >= size:
+            out[prefix[:size]] = parts[2] if len(parts) > 2 and parts[2] else parts[1]
+    return out
+
+
 def _load_manuf() -> None:
     if not MANUF_FILE.exists():
         return
-    tmp = {}
-    for line in MANUF_FILE.read_text(encoding="utf-8", errors="replace").splitlines():
-        if not line or line.startswith("#"):
-            continue
-        parts = line.split("\t")
-        if len(parts) >= 2 and len(parts[0]) == 8:  # yalnızca /24 önekler
-            tmp[parts[0].upper()] = (parts[2] if len(parts) > 2 and parts[2] else parts[1]).strip()
+    tmp = parse_manuf(MANUF_FILE.read_text(encoding="utf-8", errors="replace"))
     with _oui_lock:
         _oui.clear()
         _oui.update(tmp)
@@ -213,7 +224,8 @@ def vendor(mac: str) -> str:
     if is_random_mac(mac):
         return "Özel (rastgele) MAC"
     with _oui_lock:
-        return _oui.get(mac[:8].upper(), "")
+        m = mac.upper()
+        return _oui.get(m[:13]) or _oui.get(m[:10]) or _oui.get(m[:8], "")
 
 
 # ---------------------------------------------------------------- DNS kıyası

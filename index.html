@@ -200,6 +200,19 @@ details[open]>summary .chev{transform:rotate(90deg)}
 .big.ok{background:rgba(52,211,153,.14);color:var(--ok)}
 .empty h3{font-size:19px;font-weight:800;letter-spacing:-.01em}
 .empty p{color:var(--sub);font-size:15px;margin:6px auto 16px;max-width:32ch}
+.wcard{display:block;width:100%;text-align:left;color:inherit;font:inherit}
+.wcard .sub{display:block;margin-bottom:8px}
+.wstrip{position:relative;display:block;height:26px;border-radius:7px;overflow:hidden;background:rgba(148,163,184,.16);flex:1}
+.wstrip i{position:absolute;top:0;bottom:0}
+.wstrip .ok,.wleg .ok{background:#34d399}.wstrip .bad,.wleg .bad{background:#fb7185}.wstrip .bad{min-width:3px}
+.wax{display:flex;justify-content:space-between;font-size:12px;color:var(--sub);margin-top:5px}
+.wax.wk{padding-left:58px}
+.wday{display:flex;align-items:center;gap:8px;margin-bottom:7px;font-size:12.5px;color:var(--sub)}
+.wday>span{width:50px;flex:none}.wday .wstrip{height:20px}
+.wleg{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:12px;font-size:12.5px;color:var(--sub)}
+.wleg i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:5px;vertical-align:-1px;background:rgba(148,163,184,.3)}
+.kgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px}
+.kgrid .btn{flex-direction:column;gap:5px;padding:12px 4px;font-size:12.5px;min-height:74px;white-space:normal}
 .skel{height:60px;border-radius:16px;background:linear-gradient(90deg,rgba(255,255,255,.04),rgba(255,255,255,.09),rgba(255,255,255,.04));background-size:200% 100%;animation:sh 1.2s linear infinite}
 @keyframes sh{to{background-position:-200% 0}}
 .count{font-size:44px;font-weight:800;letter-spacing:-.03em;line-height:1;font-variant-numeric:tabular-nums}
@@ -330,7 +343,7 @@ th:first-child,td:first-child{text-align:left;max-width:9.5rem;overflow:hidden;t
    EX20v Ağ Kontrol Merkezi — tek dosya PWA (derleme yok, harici çerçeve yok)
    Sürüm 4 yerde birlikte güncellenir: VERSION dosyası, bu dosya, agent/server.py, sw.js
    ===================================================================== */
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 const APP = 'EX20v Ağ Kontrol Merkezi';
 const GATEWAY = '192.168.1.1';
 const CF = 'https://speed.cloudflare.com';
@@ -476,7 +489,7 @@ function ask({ title, text = '', ok = 'Tamam', cancel = 'Vazgeç', danger = fals
 function askKey() {
   return new Promise(res => {
     sheet(`${sheetHead('Eşleştirme Anahtarı', 'Modemi değiştiren işlemler için bir kez gerekir.')}
-      <p class="p">Bilgisayardaki <b>baslat.bat</b> penceresinde yazan 6 haneli anahtarı girin. Bilgisayardaki QR kodu okutursanız bu adım gerekmez.</p>
+      <p class="p">Bilgisayardaki uygulamada <b>Özet → iPhone'da Kullan</b> ekranında yazan 6 haneli anahtarı girin. Oradaki QR kodu okutursanız bu adım gerekmez.</p>
       <label class="field mt"><span>Anahtar</span><input id="key-in" inputmode="numeric" autocomplete="one-time-code" maxlength="12" placeholder="123456"></label>
       <div class="stack mt"><button class="btn primary block" data-ans="1">Kaydet ve Devam Et</button><button class="btn ghost block" data-ans="0">Vazgeç</button></div>`);
     sheetResolve = ok => res(ok ? ($('#key-in') ? $('#key-in').value.trim() : '') : null);
@@ -502,6 +515,7 @@ const S = {
   agent: null, checking: true, pcKey: '',
   last: store.get('last', null),
   devices: null, devicesLoading: false, devicesError: null, devFilter: 'all',
+  watch: null, watchLoading: false, watchError: null, watchAt: 0, watchSeg: 'gun', autostart: null, skip: {},
   wifi: null, wifiLoading: false, wifiError: null,
   router: null, routerLoading: false, routerError: null,
   history: [], running: false, live: null, pwDefault: false,
@@ -550,7 +564,7 @@ async function api(path, opts = {}) {
   if (S.settings.key) headers['X-Agent-Key'] = S.settings.key;
   let r;
   try { r = await fetch(S.agent.base + path, Object.assign({}, opts, { headers })); }
-  catch { throw new Error('Bilgisayara ulaşılamadı (baslat.bat açık mı?)'); }
+  catch { throw new Error('Bilgisayara ulaşılamadı (bilgisayar açık mı?)'); }
   let body = null; try { body = await r.json(); } catch { }
   if (!r.ok) { const e = new Error((body && (body.detail || body.error)) || `Hata ${r.status}`); e.status = r.status; e.body = body; throw e; }
   return body;
@@ -558,7 +572,7 @@ async function api(path, opts = {}) {
 
 /* ------------------------------------------------------------- gezinme */
 const TABS = [['ozet', 'Özet', 'house'], ['test', 'Hız Testi', 'gauge', 'Test'], ['cihazlar', 'Cihazlar', 'smartphone'], ['modem', 'Modem', 'router'], ['ayarlar', 'Ayarlar', 'settings']];
-const PAGES = { optimize: 'Ağ Doktoru', kanal: 'Wi-Fi Kanal Analizi', baglan: 'Bilgisayara Bağlan' };
+const PAGES = { optimize: 'Ağ Doktoru', kanal: 'Wi-Fi Kanal Analizi', baglan: 'Bilgisayara Bağlan', nobet: 'Ağ Nöbetçisi', kimin: 'Bu Kimin?' };
 function go(tab) {
   closeSheet(); S.tab = tab;
   if (S.page) { S.page = null; if (history.state && history.state.page) history.replaceState(null, ''); }
@@ -667,6 +681,7 @@ function vOzet() {
         <button class="btn ghost block" onclick="startFromHome()">${ic('refresh-cw')} Yeniden Kontrol Et</button></div>`
       : `<button class="btn primary block" onclick="startFromHome()">${ic('play')} Ağımı Kontrol Et</button>`}
   </section>
+  ${watchCard()}
   ${m ? metricTiles(m) : ''}
   ${issuesBlock(a)}
   ${S.checking ? '' : S.agent ? shortcuts() : `<div class="sec">Hızlı Erişim</div><section class="card flush">
@@ -1095,7 +1110,7 @@ function vCihazlar() {
       <div><div class="count">${on.length}</div><div class="sub" style="margin-top:6px">cihaz çevrimiçi · ${when(D.scanned_at * 1000)}</div></div>
       <button class="btn ghost" onclick="loadDevices()" ${S.devicesLoading ? 'disabled' : ''}>${ic('refresh-cw', S.devicesLoading ? 'spin' : '')} ${S.devicesLoading ? 'Taranıyor' : 'Yenile'}</button></div>
     ${S.devicesError ? `<p class="note warn mt">${ic('triangle-alert')}<span>Yenilenemedi: ${esc(S.devicesError)}</span></p>` : ''}
-    ${un.length ? `<p class="note warn mt">${ic('triangle-alert')}<span><b>${un.length} bilinmeyen cihaz</b> var. Tanıyorsanız "Güvenilir" yapın, tanımıyorsanız engelleyin.</span></p>` : ''}
+    ${un.length ? `<p class="note warn mt">${ic('triangle-alert')}<span><b>${un.length} bilinmeyen cihaz</b> var. Kimin olduğunu birlikte bulalım.</span></p><button class="btn primary block mt" onclick="openPage('kimin')">${ic('users')} Bu Kimin?</button>` : ''}
     ${D.router_error ? `<p class="note warn mt">${ic('info')}<span>Modem listesi alınamadı: ${esc(D.router_error)}</span></p>` : ''}
     ${!D.router && !D.router_error ? `<p class="note mt">${ic('info')}<span>Uyuyan telefonlar görünmeyebilir. Eksiksiz liste için <button class="linkish" onclick="go('modem')">modeme bağlanın</button>.</span></p>` : ''}
   </section>
@@ -1340,13 +1355,13 @@ function pBaglan() {
       <p class="hint mt-s">Eşleştirme anahtarı: <b class="mono">${esc(S.pcKey || '—')}</b></p>` : `<p class="note warn mt" style="text-align:left">${ic('triangle-alert')}<span>Bu bilgisayar bir ağa bağlı görünmüyor. Wi-Fi veya kablo bağlantısını kontrol edip sayfayı yenileyin.</span></p>`}
     </section>
     <section class="card"><ol class="steps"><li>iPhone'da <b>Kamera</b>'yı açıp QR kodu okutun, çıkan bağlantıya dokunun.</li><li>Açılan sayfada alttaki <b>Paylaş</b> ${ic('share')} simgesine dokunun.</li><li><b>Ana Ekrana Ekle</b>'yi seçin. Artık uygulama gibi açılır.</li></ol>
-      <p class="hint mt">Bu bilgisayarda <b>baslat.bat</b> penceresi açık kaldıkça telefon tam kontrol sağlar. Bilgisayarın adresi değişirse QR'ı yeniden okutun.</p></section>`;
+      <p class="hint mt">Bu bilgisayar açık olduğu sürece telefon tam kontrol sağlar. Bilgisayarın adresi değişirse QR'ı yeniden okutun.</p></section>`;
   }
   if (a) return `<section class="card center"><div class="big ok">${ic('circle-check')}</div><h2 class="h2">Bağlantı tamam</h2><p class="sub">Bu cihaz, evdeki bilgisayar üzerinden tam kontrol sağlıyor.</p>
       <div class="kv mt" style="text-align:left"><div><span>Bilgisayar</span><b>${esc(a.info.hostname)}</b></div><div><span>Adres</span><b class="mono">${esc(a.info.pc_ip)}:${a.info.port || AGENT_PORT}</b></div>
       <div><span>Eşleştirme anahtarı</span><b>${S.settings.key ? `<span class="c-ok">Kayıtlı</span>` : `<button class="linkish" onclick="enterKey()">Gir</button>`}</b></div></div></section>
     ${isIOS && !isStandalone ? `<section class="card"><div class="h3">Son adım: Ana Ekrana ekleyin</div><ol class="steps mt"><li>Alttaki <b>Paylaş</b> ${ic('share')} simgesine dokunun.</li><li><b>Ana Ekrana Ekle</b>'yi seçin.</li></ol></section>` : ''}
-    <p class="hint center">Bilgisayardaki baslat.bat penceresi kapalıyken bu adres açılmaz.</p>`;
+    <p class="hint center">Bilgisayar kapalıyken ya da uykudayken bu adres açılmaz.</p>`;
   return `
   <section class="card"><div class="flex" style="align-items:flex-start"><span class="bi">${ic('plug-zap')}</span><div class="grow"><div class="h3">Neden bilgisayar gerekiyor?</div>
     <p class="sub" style="margin-top:2px">Tarayıcılar, güvenlik gereği bir internet sitesinin evinizdeki modeme doğrudan erişmesine izin vermez. Evdeki bilgisayarda çalışan küçük bir yardımcı program aracılık eder.</p></div></div></section>
@@ -1356,7 +1371,7 @@ function pBaglan() {
     <li>Bilgisayarda açılan sayfadaki <b>QR kodu</b> iPhone kamerasıyla okutun.</li>
     <li>Telefonda açılan sayfayı <b>Ana Ekrana ekleyin</b>. Evdeyken o simgeyle tam kontrol sağlarsınız.</li></ol></section>
   <div class="sec">QR Okutamıyorsanız</div>
-  <section class="card"><label class="field"><span>Bilgisayarın adresi (baslat.bat penceresinde yazar)</span><input id="pc-ip" inputmode="decimal" autocapitalize="off" autocomplete="off" placeholder="192.168.1.20" enterkeyhint="go"></label>
+  <section class="card"><label class="field"><span>Bilgisayarın adresi (bilgisayarda iPhone'da Kullan ekranında yazar)</span><input id="pc-ip" inputmode="decimal" autocapitalize="off" autocomplete="off" placeholder="192.168.1.20" enterkeyhint="go"></label>
     <button class="btn ghost block mt" onclick="openPc()">${ic('external-link')} Bu Adresi Aç</button></section>
   <button class="btn primary block" onclick="recheckAgent()">${ic('refresh-cw')} Bağlantıyı Tekrar Dene</button>
   <p class="hint center">Bu sayfa (internet adresi) her yerde açılır ama yalnızca hız testi yapabilir.</p>`;
@@ -1387,6 +1402,10 @@ function vAyarlar() {
     ${a && !a.info.key_required ? rowBtn("openPage('baglan')", 'qr-code', 'violet', "iPhone'da Kullan", 'Eşleştirme QR kodunu göster') : ''}
     ${a && a.info.key_required ? rowBtn('enterKey()', 'key-round', s.key ? 'ok' : 'warn', 'Eşleştirme Anahtarı', s.key ? 'Kayıtlı · değiştirmek için dokunun' : 'Modem işlemleri için gerekli') : ''}
   </section>
+  ${a && a.info.watch ? `<div class="sec">Ağ Nöbetçisi</div><section class="card flush">
+    ${rowBtn("openPage('nobet')", 'heart-pulse', 'ok', 'Kesinti Kaydı', 'İnternetin ne zaman kesildiğini görün')}
+    ${S.autostart && S.autostart.supported ? `<div class="row"><span class="bi">${ic('power')}</span><span class="grow"><span class="t">Windows ile başlat</span><span class="s wrapx">Bilgisayar açılınca nöbet kendiliğinden başlar</span></span><button class="sw" role="switch" aria-label="Windows ile başlat" aria-checked="${!!S.autostart.enabled}" onclick="toggleAutostart()"></button></div>` : ''}
+  </section>` : ''}
   <div class="sec">Hız Testi</div><section class="card">
     <div class="grid2"><label class="field"><span>Paket indirme hızı</span><input type="number" inputmode="numeric" min="0" placeholder="ör. 100" value="${s.planDown || ''}" onchange="setOpt('planDown',+this.value||0)"></label>
       <label class="field"><span>Paket yükleme hızı</span><input type="number" inputmode="numeric" min="0" placeholder="ör. 20" value="${s.planUp || ''}" onchange="setOpt('planUp',+this.value||0)"></label></div>
@@ -1407,6 +1426,93 @@ async function clearData() {
   if (!await ask({ title: 'Veriler silinsin mi?', text: 'Bu cihazdaki test geçmişi ve ayarlar silinir. Evdeki bilgisayardaki kayıtlar etkilenmez.', ok: 'Verileri Sil', danger: true })) return;
   try { Object.keys(localStorage).filter(k => k.startsWith('ex20v.')).forEach(k => localStorage.removeItem(k)); } catch { }
   location.reload();
+}
+
+/* ------------------------------------------------------------- AĞ NÖBETÇİSİ (Özet kartı + alt sayfa) */
+const CAUSE = { hat: ['İnternet hattı', 'Modem çalışıyordu, internet gelmiyordu'], modem: ['Modem / Wi-Fi', 'Bilgisayar modeme ulaşamadı'] };
+const hasWatch = () => !!(S.agent && S.agent.info.watch);
+function dur(sec) {
+  sec = Math.max(1, Math.round(sec)); if (sec < 60) return `${sec} sn`;
+  const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60); return h ? `${h} sa${m ? ` ${m} dk` : ''}` : `${m} dk`;
+}
+async function loadWatch() {
+  if (S.watchLoading || !hasWatch()) return;
+  S.watchLoading = true; S.watchAt = Date.now();
+  try { S.watch = await api('/api/watch?hours=192'); S.watchError = null; } catch (e) { S.watchError = e.message; }
+  S.watchLoading = false;
+  if (S.page === 'nobet' || (!S.page && S.tab === 'ozet')) render();
+}
+function watchAfter() { if (hasWatch() && Date.now() - S.watchAt > 30000) loadWatch(); }
+/* [from, to] aralığının özeti (saniye) */
+function watchSum(from, to) {
+  const W = S.watch, cut = (a, b) => Math.max(0, Math.min(b, to) - Math.max(a, from));
+  const outs = W.outages.filter(o => cut(o.start, o.end || W.now) > 0);
+  return { outs, down: outs.reduce((t, o) => t + cut(o.start, o.end || W.now), 0), seen: W.sessions.reduce((t, s) => t + cut(s[0], s[1]), 0) };
+}
+function strip(from, to) {
+  const W = S.watch, L = v => (100 * (Math.min(Math.max(v, from), to) - from) / (to - from)).toFixed(2), sum = watchSum(from, to);
+  const bar = (a, b, c) => b <= from || a >= to ? '' : `<i class="${c}" style="left:${L(a)}%;width:${(L(b) - L(a)).toFixed(2)}%"></i>`;
+  return `<div class="wstrip" role="img" aria-label="${sum.outs.length} kesinti, ${dur(sum.seen)} izlendi">${W.sessions.map(s => bar(s[0], s[1], 'ok')).join('')}${W.outages.map(o => bar(o.start, o.end || W.now, 'bad')).join('')}</div>`;
+}
+const strip24 = () => { const n = S.watch.now, h = x => new Date((n - x * 3600) * 1000).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }); return `${strip(n - 86400, n)}<div class="wax"><span>${h(24)}</span><span>${h(12)}</span><span>şimdi</span></div>`; };
+const watchText = s => s.outs.length ? `${s.outs.length} kesinti · toplam ${dur(s.down)}` : s.seen < 60 ? 'Nöbet yeni başladı' : 'Kesinti yok';
+function watchCard() {
+  if (!hasWatch() || !S.watch) return '';
+  const W = S.watch, s = watchSum(W.now - 86400, W.now), down = W.state === 'kesik';
+  return `<button class="card wcard" onclick="openPage('nobet')"><span class="flex between"><span class="h3">Ağ Nöbetçisi</span>${down ? '<span class="chip bad">İnternet kesik</span>' : `<span class="chip ${s.outs.length ? 'warn' : 'ok'}">${watchText(s)}</span>`}</span>
+    <span class="sub">Son 24 saat</span>${strip24()}</button>`;
+}
+function pNobet() {
+  if (S.checking) return skeleton();
+  if (!S.agent) return connectEmpty('heart-pulse', 'Nöbet için bilgisayar gerekir', 'Evdeki bilgisayar açıkken internet kesintilerini saatiyle kaydeder.');
+  if (!hasWatch()) return emptyState('heart-pulse', 'Yardımcı program eski', 'Bilgisayardaki dosyaları güncelleyip baslat.bat dosyasına yeniden çift tıklayın.');
+  if (!S.watch) return S.watchError ? emptyState('triangle-alert', 'Kayıt alınamadı', esc(S.watchError), `<button class="btn primary" onclick="loadWatch()">${ic('refresh-cw')} Tekrar Dene</button>`) : skeleton();
+  const W = S.watch, week = S.watchSeg === 'hafta', midnight = new Date(W.now * 1000); midnight.setHours(0, 0, 0, 0);
+  const days = [...Array(7)].map((_, i) => { const a = new Date(midnight), b = new Date(midnight); a.setDate(a.getDate() - i); b.setDate(b.getDate() - i + 1); return [a / 1000, b / 1000, a]; });
+  const from = week ? days[6][0] : W.now - 86400, s = watchSum(from, W.now), pct = s.seen >= 600 ? Math.max(0, 100 * (1 - s.down / s.seen)) : null;
+  const seg = (id, l) => `<button aria-pressed="${S.watchSeg === id}" onclick="S.watchSeg='${id}';render()">${l}</button>`;
+  const st = { var: ['ok', 'İnternet var'], kesik: ['bad', 'İnternet kesik'], supheli: ['warn', 'Denetleniyor'], bekliyor: ['', 'Nöbet başlıyor'] }[W.state] || ['', ''];
+  return `<div class="seg">${seg('gun', 'Son 24 Saat')}${seg('hafta', 'Son 7 Gün')}</div>
+  <section class="card"><div class="flex between"><div class="h2">${watchText(s)}</div><span class="chip ${st[0]}">${st[1]}</span></div>
+    <p class="sub">${dur(s.seen)} izlendi${pct == null ? '' : ` · internet bu sürenin %${num(pct, pct > 99 && pct < 100 ? 2 : 1)}'inde vardı`}</p>
+    <div class="mt">${week ? days.map(([a, b, d]) => `<div class="wday"><span>${d.toLocaleDateString('tr-TR', { weekday: 'short', day: 'numeric' })}</span>${strip(a, b)}</div>`).join('') + '<div class="wax wk"><span>00.00</span><span>12.00</span><span>24.00</span></div>' : strip24()}</div>
+    <div class="wleg"><span><i class="ok"></i>İnternet var</span><span><i class="bad"></i>Kesik</span><span><i></i>İzlenmedi (bilgisayar kapalı)</span></div></section>
+  ${s.outs.length ? `<div class="sec">Kesintiler <span>${s.outs.length} adet</span></div><section class="card flush">${s.outs.slice(0, 50).map(o => `<div class="row"><span class="bi ${o.cause === 'hat' ? 'bad' : 'warn'}">${ic(o.cause === 'hat' ? 'globe' : 'router')}</span><span class="grow"><span class="t">${when(o.start * 1000)} · ${o.end ? (o.cut ? 'en az ' : '') + dur(o.end - o.start) : 'sürüyor'}</span><span class="s wrapx">${CAUSE[o.cause][0]}: ${CAUSE[o.cause][1]}</span></span></div>`).join('')}</section>
+    <button class="btn ghost block" onclick="copyWatch(${from})">${ic('copy')} Kaydı Kopyala (servis sağlayıcı için)</button>` : ''}
+  <p class="note">${ic('info')}<span>Nöbet bilgisayar açıkken çalışır. "Modem / Wi-Fi" kesintisi, bilgisayarın kendi Wi-Fi bağlantısı koptuğunda da yazılır. 90 günden eski kayıtlar silinir.${W.now < W.learning_until ? ` Yeni cihaz bildirimi ${when(W.learning_until * 1000)} itibarıyla başlar; o zamana kadar evdeki cihazlar öğreniliyor.` : ''}</span></p>`;
+}
+function copyWatch(from) {
+  const W = S.watch, s = watchSum(from, W.now), t = x => new Date(x * 1000).toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  copy([`İnternet kesinti kaydı: ${t(from)} – ${t(W.now)}`, `İzlenen süre: ${dur(s.seen)}, kesinti: ${s.outs.length} adet, toplam ${dur(s.down)}`, '',
+    ...s.outs.slice().reverse().map(o => `${t(o.start)} – ${o.end ? t(o.end) : 'sürüyor'} (${o.cut ? 'en az ' : ''}${dur((o.end || W.now) - o.start)}) ${CAUSE[o.cause][0]}`)].join('\n'), 'Kesinti kaydı kopyalandı');
+}
+async function loadAutostart() { try { S.autostart = await api('/api/autostart'); } catch { S.autostart = { supported: false }; } if (S.tab === 'ayarlar' && !S.page) render(); }
+async function toggleAutostart() {
+  try { S.autostart = await guarded('/api/autostart', { method: 'POST', body: JSON.stringify({ enable: !S.autostart.enabled }) }); render(); toast(S.autostart.enabled ? 'Windows ile başlayacak' : 'Windows ile başlamayacak'); }
+  catch (e) { fail(e); }
+}
+
+/* ------------------------------------------------------------- BU KİMİN? (adsız cihazları tek tek tanıtma) */
+function pKimin() {
+  if (S.checking) return skeleton();
+  if (!S.agent) return connectEmpty('users', 'Cihazları görmek için eşleştirin', 'Evdeki bilgisayarla eşleştirme gerekir.');
+  if (!S.devices) return S.devicesError ? emptyState('triangle-alert', 'Tarama yapılamadı', esc(S.devicesError), `<button class="btn primary" onclick="loadDevices()">${ic('refresh-cw')} Tekrar Dene</button>`) : loadingCard('Ağ taranıyor… 10–30 saniye sürebilir.');
+  const un = S.devices.devices.filter(d => isUnknown(d) && okMac(d.mac)), left = un.filter(d => !S.skip[d.mac]), d = left[0];
+  if (!d) return emptyState('circle-check', un.length ? 'Şimdilik bu kadar' : 'Hepsi tanıdık', un.length ? `${un.length} cihazı sonraya bıraktınız.` : 'Şu an bağlı cihazların hepsini tanıyorsunuz.',
+    un.length ? `<button class="btn primary" onclick="S.skip={};render()">Bırakılanlara Dön</button>` : `<button class="btn primary" onclick="go('cihazlar')">Cihazlara Dön</button>`);
+  return `<p class="hint center">${left.length} cihaz kaldı</p>
+  <section class="card"><div class="flex"><span class="bi">${ic(devIcon(d))}</span><div class="grow"><div class="h3">${esc(devTitle(d))}</div><p class="sub">${esc([d.ip, d.random_mac ? 'büyük olasılıkla telefon, tablet ya da bilgisayar' : d.vendor].filter(Boolean).join(' · '))}</p></div></div>
+    <label class="field mt"><span>Ad (isteğe bağlı)</span><input id="kim-ad" maxlength="60" placeholder="ör. Salon TV" autocomplete="off"></label>
+    <p class="hint mt">Türüne dokunun; kaydedilip güvenilir sayılır.</p>
+    <div class="kgrid">${Object.entries(CATEGORIES).map(([c, i]) => `<button class="btn ghost" onclick="saveKimin('${d.mac}','${c}')">${ic(i)}<span>${c}</span></button>`).join('')}</div>
+    <div class="stack mt"><button class="btn ghost block" onclick="S.skip['${d.mac}']=1;render()">Emin Değilim, Sonra</button>
+      <button class="btn danger block" onclick="blockDevice('${d.mac}')">${ic('ban')} Tanımıyorum, Engelle</button></div></section>
+  <p class="note">${ic('lightbulb')}<span>Bulamadınız mı? Şüphelendiğiniz cihazın Wi-Fi'sini kapatın, bir dakika sonra <button class="linkish" onclick="loadDevices()" ${S.devicesLoading ? 'disabled' : ''}>${S.devicesLoading ? 'taranıyor…' : 'yeniden tarayın'}</button>. Listeden kaybolan odur.</span></p>`;
+}
+async function saveKimin(mac, category) {
+  const d = findDev(mac), name = $('#kim-ad').value.trim(), body = { name: name || d.name, category, trusted: true };
+  try { await api(`/api/devices/${encodeURIComponent(mac)}`, { method: 'PUT', body: JSON.stringify(body) }); Object.assign(d, body); render(); toast('Kaydedildi'); }
+  catch (e) { fail(e, 'Kaydedilemedi'); }
 }
 
 /* ------------------------------------------------------------- AĞ DOKTORU / TEK TUŞLA OPTİMİZE (alt sayfa) */
@@ -1516,10 +1622,12 @@ function optSecurity() {
 
 /* ------------------------------------------------------------- başlat */
 const VIEWS = {
-  ozet: { html: vOzet }, test: { html: vTest, after: afterTest },
+  ozet: { html: vOzet, after: watchAfter }, test: { html: vTest, after: afterTest },
   cihazlar: { html: vCihazlar, after() { if (S.agent && !S.devices && !S.devicesLoading && !S.devicesError) loadDevices(); } },
   modem: { html: vModem, after() { if (S.agent && S.agent.info.router_configured && !S.router && !S.routerLoading && !S.routerError) loadRouter(); } },
-  ayarlar: { html: vAyarlar }, kanal: { html: pKanal, after: afterKanal }, baglan: { html: pBaglan, after: afterBaglan },
+  ayarlar: { html: vAyarlar, after() { if (S.agent && S.agent.info.watch && !S.autostart) loadAutostart(); } },
+  nobet: { html: pNobet, after: watchAfter }, kimin: { html: pKimin, after() { if (S.agent && !S.devices && !S.devicesLoading && !S.devicesError) loadDevices(); } },
+  kanal: { html: pKanal, after: afterKanal }, baglan: { html: pBaglan, after: afterBaglan },
   optimize: { html: pOptimize, after: afterOptimize },
 };
 document.title = `${APP} v${VERSION}`;
