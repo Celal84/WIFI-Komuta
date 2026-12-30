@@ -48,6 +48,20 @@ class PlanTest(unittest.TestCase):
         m = {k: None for k in GOOD} | {"dns": [], "errors": []}
         self.assertEqual(speed.build_plan(m, 100), [])
 
+    def test_unknown_source_is_not_guessed(self):
+        self.assertEqual(ids(down_ping=150, down_gw_ping=None), [])
+        self.assertEqual(ids(200, wifi_={"link": None}), ["kablo-olc"])
+        self.assertEqual(ids(200, wifi=None), ["kablo-olc"])
+        self.assertEqual(ids(200, wifi=None, path="kablo"), ["hat"])
+        self.assertEqual(ids(200, wifi_={"signal": 45}), ["sinyal"])
+
+    def test_full_plan_speed_blames_nothing(self):
+        self.assertEqual(ids(100, wifi_={"link": 200}), [])
+        self.assertEqual(ids(0, wifi_={"link": 200}), ["baglanti"])
+
+    def test_wifi_load_listed_once(self):
+        self.assertEqual(ids(down_ping=100, down_gw_ping=80, up_ping=100, up_gw_ping=80), ["yuk-wifi"])
+
     def test_dns_and_outage(self):
         self.assertEqual(ids(outages={"hat": 3, "modem": 0}, dns=[{"name": "Mevcut DNS", "current": True, "median": 60},
                          {"name": "Google", "current": False, "median": 20}]), ["kesinti-hat", "dns"])
@@ -110,6 +124,38 @@ class RemoteTest(unittest.TestCase):
         self.assertEqual(self.call("/api/remote", "POST", good, b'{"reset":true}')["status"], 403)
         self.assertNotIn(b"pair_url", self.call("/api/remote", token=good)["body"])
         self.assertEqual(self.call("/api/router/wifi", "POST", good, b'{"band":"host_5g","enable":false}')["status"], 409)
+
+    def lan(self, method, path, ip="192.168.1.77", host="192.168.1.20:8080", **kw):
+        from fastapi.testclient import TestClient
+        return TestClient(self.s.app, client=(ip, 5)).request(method, path, headers={"host": host, **kw.pop("headers", {})}, **kw)
+
+    def test_dns_rebinding(self):
+        for path in ("/api/key", "/api/remote", "/index.html"):
+            self.assertEqual(self.lan("GET", path, "127.0.0.1", "evil.example:8080").status_code, 403)
+        for host in ("localhost:8080", "127.0.0.1:8080", "[::1]:8080", "EVPC:8080", "evpc.local:8080"):
+            self.assertEqual(self.lan("GET", "/api/key", "127.0.0.1", host).status_code, 200, host)
+
+    def test_device_edit_needs_key(self):
+        url = "/api/devices/aa:bb:cc:dd:ee:ff"
+        self.assertEqual(self.lan("PUT", url, json={"trusted": True}).status_code, 401)
+        self.assertEqual(self.lan("DELETE", url).status_code, 401)
+        self.assertEqual(self.lan("PUT", url, json={"trusted": True}, headers={"x-agent-key": "123456"}).status_code, 200)
+
+    def test_key_guessing_locked(self):
+        url = "/api/devices/aa:bb:cc:dd:ee:ff"
+        got = [self.lan("DELETE", url, "192.168.1.66", headers={"x-agent-key": f"{i:06d}"}).status_code for i in range(12)]
+        self.assertEqual(got, [401] * 10 + [429] * 2)
+        self.assertEqual(self.lan("DELETE", url, "192.168.1.67", headers={"x-agent-key": "123456"}).status_code, 200)
+
+    def test_secrets_sealed_on_disk(self):
+        s = self.s
+        s.CFG_PATH.write_text('{"agent_key":"123456","router_password":"modemsifre","pair_secret":"eskisir"}', encoding="utf-8")
+        for _ in range(2):  # eski düz kayıt taşınır, sonra şifreli okunur
+            cfg = s.load_cfg()
+            self.assertEqual((cfg["router_password"], cfg["pair_secret"]), ("modemsifre", "eskisir"))
+            if os.name == "nt":
+                self.assertNotIn("modemsifre", s.CFG_PATH.read_text(encoding="utf-8"))
+                self.assertNotIn("eskisir", s.CFG_PATH.read_text(encoding="utf-8"))
 
     def test_cors(self):
         r = self.call("/api/health")

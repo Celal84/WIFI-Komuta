@@ -66,7 +66,7 @@ def provider(key: str) -> str:
 
 # ---------------------------------------------------------------- istekler
 def _claude(key: str) -> anthropic.Anthropic:
-    return anthropic.Anthropic(api_key=key, timeout=80, max_retries=1)
+    return anthropic.Anthropic(api_key=key, timeout=85, max_retries=0)
 
 
 def _claude_call(fn):

@@ -50,6 +50,15 @@ def run(cmd: list[str], timeout: float = 20) -> str:
 
 
 # ---------------------------------------------------------------- yerel IP / ağ geçidi
+def route_kind() -> str | None:
+    """İnternet trafiğinin çıktığı bağdaştırıcı: "wifi", "kablo" ya da belirlenemediyse None."""
+    if not IS_WIN:
+        return None
+    out = run(["powershell", "-NoProfile", "-Command",
+               "$i=(Find-NetRoute -RemoteIPAddress 1.1.1.1)[0].InterfaceIndex; [int](Get-NetAdapter -InterfaceIndex $i).NdisPhysicalMedium"]).strip()
+    return {"1": "wifi", "9": "wifi", "14": "kablo"}.get(out)  # NDIS_PHYSICAL_MEDIUM; VPN ve sanal ağ belirsiz sayılır
+
+
 def local_ip(target: str = "192.168.1.1") -> str:
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
