@@ -14,6 +14,7 @@ Tamamen Türkçe, kurulum gerektirmez; Ana Ekrana eklenince uygulama gibi açıl
 | Modem ayar rehberi (kanal, DNS, QoS hesaplayıcı) | ✅ | ✅ |
 | Test geçmişi ve öncesi/sonrası karşılaştırma | ✅ | ✅ |
 | Bağlı cihazlar, bilinmeyen cihaz uyarısı, "Bu kimin?" ile tanıtma | — | ✅ |
+| **Hızlandırma Planı:** ağı ölçer, darboğazı bulur, yapılacak işleri sıralar; isteğe bağlı yapay zekâ yorumu | — | ✅ |
 | **Ağ Nöbetçisi:** internet kesintilerini saatiyle kaydeder, yeni cihazı bildirir | — | ✅ |
 | **Modem kontrolü:** Wi-Fi ve misafir ağını aç/kapat, yeniden başlat | — | ✅ |
 | **Ağ Doktoru + Tek Tuşla Optimize:** sorunları bulur, güvenli olanları otomatik uygular | kısmi (rehber) | ✅ |
@@ -43,6 +44,19 @@ Bu yüzden evdeki Windows bilgisayarda küçük bir yardımcı program çalış�
 > Program arka planda çalışır ve Windows açılınca kendiliğinden başlar (Ayarlar → **Windows ile başlat** ile kapatılır,
 > **`durdur.bat`** ile durdurulur). Bilgisayar kapalıyken "Ev Ağım" simgesi açılmaz;
 > hız testi için internet adresini kullanabilirsiniz.
+
+### 3. Evin dışından erişim
+1. Bilgisayarda **Özet → iPhone'da Kullan** ekranında **Her yerden erişim** anahtarını açın.
+2. Yeni QR kodu iPhone ile okutun, açılan sayfayı Ana Ekrana ekleyin. Bu simge evde, dışarıda ve mobil veride çalışır.
+
+- Bilgisayar açık olmalıdır. Prize takılıyken kendiliğinden uyuması önlenir (Ayarlar'dan kapatılabilir).
+- Bağlantı Cloudflare hızlı tüneliyle kurulur (hesap gerekmez); `cloudflared` ilk açılışta Cloudflare'in GitHub sayfasından indirilir ve imzası denetlenir.
+- Bilgisayar yeniden açıldığında adres değişir; telefonun yeni adrese ulaşması 20 dakikaya kadar sürebilir. Adres, imzalı olarak gizli bir ntfy.sh konusuna yazılır.
+- QR kod evinizin anahtarıdır, paylaşmayın. Telefon kaybolursa bilgisayarda **Eşleşmeyi Sıfırla** deyin.
+
+### 4. Yapay zekâ yorumu (isteğe bağlı)
+**Ayarlar → API Anahtarı** bölümüne kendi Claude ya da Gemini anahtarınızı girin. Anahtar bilgisayarda şifreli saklanır.
+Yapay zekâya yalnızca ölçüm sayıları ve plan gider; ağ adı, IP, MAC ve cihaz adları gitmez.
 
 ## Sık sorulanlar
 

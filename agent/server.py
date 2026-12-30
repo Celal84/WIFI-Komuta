@@ -23,14 +23,17 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ai  # noqa: E402
 import credentials  # noqa: E402
 import netsh_parser  # noqa: E402
 import netutil  # noqa: E402
+import remote  # noqa: E402
 import router  # noqa: E402
+import speed  # noqa: E402
 import watch  # noqa: E402
 import winutil  # noqa: E402
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 APP_NAME = "EX20v Ağ Kontrol Merkezi"
 HOME_TITLE = "Ev Ağım"  # telefonda Ana Ekran simgesinin adı (internet sürümü: "Ağ Kontrol")
 AGENT_DIR = Path(__file__).resolve().parent
@@ -96,11 +99,14 @@ def init_db() -> None:
             first_seen REAL, last_seen REAL);
         CREATE TABLE IF NOT EXISTS measurements(
             id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, data TEXT);
+        CREATE TABLE IF NOT EXISTS speed_runs(id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, data TEXT);
+        CREATE TABLE IF NOT EXISTS speed_done(action TEXT PRIMARY KEY, ts REAL);
         """)
 
 
 init_db()
 WATCHER: watch.Watcher | None = None  # main() içinde kurulur
+REMOTE: remote.Remote | None = None
 
 
 # ---------------------------------------------------------------- uygulama
@@ -116,13 +122,17 @@ async def cors(request: Request, call_next):
     elif origin and not ok and request.method not in ("GET", "HEAD"):
         # Başka sitelerden gelen "basit" POST isteklerini (CSRF) reddet
         resp = JSONResponse(status_code=403, content={"detail": "Bu kaynaktan erişime izin yok"})
+    elif request.scope.get("wk_remote") and not request.scope.get("wk_auth"):
+        resp = JSONResponse(status_code=401, content={"detail": "Eşleştirme geçersiz. Bilgisayardaki QR kodu yeniden okutun."})
+    elif request.scope.get("wk_remote") and not request.url.path.startswith("/api/"):
+        resp = JSONResponse(status_code=404, content={"detail": "Yok"})
     else:
         resp = await call_next(request)
     if ok:
         resp.headers["Access-Control-Allow-Origin"] = origin
         resp.headers["Vary"] = "Origin"
         resp.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, DELETE, OPTIONS"
-        resp.headers["Access-Control-Allow-Headers"] = "Content-Type, X-Agent-Key"
+        resp.headers["Access-Control-Allow-Headers"] = "Content-Type, X-Agent-Key, X-Pair-Token"
         resp.headers["Access-Control-Max-Age"] = "600"
         # Chrome "Private/Local Network Access" ön kontrolü (HTTPS sayfadan localhost'a istek)
         if request.headers.get("access-control-request-private-network"):
@@ -134,13 +144,20 @@ def _same_host(origin: str, request: Request) -> bool:
     return origin.rstrip("/") == f"{request.url.scheme}://{request.headers.get('host', '')}"
 
 
+def _is_remote(request: Request) -> bool:
+    """Tünelden gelen istek. cloudflared bu bilgisayardan bağlandığı için adresine bakılmaz."""
+    return bool(request.scope.get("wk_remote"))
+
+
 def _is_loopback(request: Request) -> bool:
+    if _is_remote(request):
+        return False
     return (request.client.host if request.client else "") in ("127.0.0.1", "::1", "localhost")
 
 
 def require_key(request: Request) -> None:
     """Modemi değiştiren işlemler anahtar ister. Aynı PC'den (localhost) gelen isteklerde gerekmez."""
-    if _is_loopback(request):
+    if _is_loopback(request) or _is_remote(request):  # uzak istek zaten belirteçle doğrulandı
         return
     if request.headers.get("x-agent-key") != CFG["agent_key"]:
         raise HTTPException(401, "Ajan anahtarı gerekli (bilgisayarda Özet → iPhone'da Kullan ekranında yazıyor)")
@@ -166,7 +183,8 @@ def health(request: Request):
         "router_host": CFG["router_host"], "router_configured": bool(CFG.get("router_password")),
         "router_pw_default": bool(CFG.get("router_password")) and credentials.is_default(CFG.get("router_user", ""), CFG.get("router_password", "")),
         "router_lib": router.AVAILABLE, "wifi_supported": netutil.IS_WIN,
-        "key_required": not _is_loopback(request), "watch": True,
+        "key_required": not _is_loopback(request), "watch": True, "remote": _is_remote(request),
+        "remote_enabled": bool(CFG.get("remote")),
     }
 
 
@@ -395,6 +413,8 @@ def api_router_status():
 @app.post("/api/router/wifi")
 def api_router_wifi(body: WifiToggle, request: Request):
     require_key(request)
+    if _is_remote(request) and not body.enable and body.band.startswith("host_"):
+        raise HTTPException(409, "Uzaktan ana Wi-Fi kapatılamaz: evdeki bilgisayarın bağlantısı da kesilir ve geri açamazsınız.")
     router_call(router.set_wifi, body.band, body.enable)
     return {"ok": True}
 
@@ -490,8 +510,182 @@ def api_shutdown(request: Request):
         raise HTTPException(403, "Yalnızca ajanın çalıştığı bilgisayardan kapatılabilir")
     if WATCHER:
         WATCHER.stop()
+    if REMOTE:
+        REMOTE.stop()
     threading.Timer(0.5, lambda: os._exit(0)).start()
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- her yerden erişim
+def pair_secret() -> str:
+    if not CFG.get("pair_secret"):
+        CFG["pair_secret"] = remote.new_secret()
+        save_cfg(CFG)
+    return CFG["pair_secret"]
+
+
+def remote_info(request: Request) -> dict:
+    if not REMOTE:
+        raise HTTPException(503, "Her yerden erişim yalnızca Windows'ta çalışır")
+    out = REMOTE.info()
+    if _is_loopback(request) and out["enabled"]:  # eşleştirme sırrı yalnızca bu bilgisayarın ekranında görünür
+        out["pair_url"] = f"{remote.SITE}#p={pair_secret()}"
+    return out
+
+
+class RemoteSet(BaseModel):
+    enable: bool | None = None
+    keep_awake: bool | None = None
+    reset: bool = False
+
+
+@app.get("/api/remote")
+def api_remote(request: Request):
+    return remote_info(request)
+
+
+@app.post("/api/remote")
+def api_remote_set(body: RemoteSet, request: Request):
+    remote_info(request)
+    if (body.enable is not None or body.reset) and not _is_loopback(request):
+        raise HTTPException(403, "Bu ayar yalnızca evdeki bilgisayardan değiştirilebilir")
+    require_key(request)
+    if body.keep_awake is not None:
+        CFG["keep_awake"] = REMOTE.keep_awake = body.keep_awake
+    if body.enable is not None:
+        CFG["remote"] = body.enable
+    if body.reset:  # eski QR ile eşleşmiş bütün telefonların erişimi biter
+        CFG["pair_secret"] = remote.new_secret()
+    save_cfg(CFG)
+    if body.reset:
+        REMOTE.stop()
+    if CFG.get("remote"):
+        REMOTE.start()
+    else:
+        REMOTE.stop()
+    return remote_info(request)
+
+
+# ---------------------------------------------------------------- ağ denemeleri ve hızlandırma planı
+SPEED = {"running": False, "step": "", "error": None}
+_speed_lock = threading.Lock()
+
+
+class SpeedStart(BaseModel):
+    plan_down: float = 0
+
+
+def _speed_job(plan_down: float) -> None:
+    try:
+        w = api_wifi() if netutil.IS_WIN else None
+        outs = WATCHER.report(168)["outages"] if WATCHER else []
+        m = speed.measure(CFG["router_host"], w if isinstance(w, dict) and w["interface"].get("connected") else None, outs,
+                          lambda t: SPEED.update(step=t))
+        if m["down"] is None and m["ping"] is None:
+            raise RuntimeError("İnternete ulaşılamadı")
+        data = {"m": m, "plan_down": plan_down, "plan": speed.build_plan(m, plan_down)}
+        with db() as con:
+            con.execute("INSERT INTO speed_runs(ts, data) VALUES(?,?)", (time.time(), json.dumps(data, ensure_ascii=False)))
+            con.execute("DELETE FROM speed_runs WHERE id NOT IN (SELECT id FROM speed_runs ORDER BY ts DESC LIMIT 60)")
+    except Exception as e:  # noqa: BLE001
+        SPEED["error"] = f"Ölçüm tamamlanamadı: {e}"
+    finally:
+        SPEED.update(running=False, step="")
+
+
+def speed_runs(limit: int) -> list[dict]:
+    with db() as con:
+        rows = con.execute("SELECT id, ts, data FROM speed_runs ORDER BY ts DESC LIMIT ?", (limit,)).fetchall()
+    return [{"id": r["id"], "ts": r["ts"], **json.loads(r["data"])} for r in rows]
+
+
+@app.get("/api/speed")
+def api_speed():
+    with db() as con:
+        done = {r["action"]: r["ts"] for r in con.execute("SELECT * FROM speed_done")}
+    return {**SPEED, "runs": speed_runs(10), "done": done}
+
+
+@app.post("/api/speed")
+def api_speed_start(body: SpeedStart, request: Request):
+    require_key(request)
+    with _speed_lock:
+        if SPEED["running"]:
+            return {"ok": True}
+        SPEED.update(running=True, step="Kablosuz ağ inceleniyor", error=None)
+    threading.Thread(target=_speed_job, args=(min(max(body.plan_down, 0), 10000),), daemon=True).start()
+    return {"ok": True}
+
+
+class Done(BaseModel):
+    action: str
+    done: bool
+
+
+@app.post("/api/speed/done")
+def api_speed_done(body: Done, request: Request):
+    require_key(request)
+    with db() as con:
+        con.execute("DELETE FROM speed_done WHERE action=?", (body.action[:40],))
+        if body.done:
+            con.execute("INSERT INTO speed_done VALUES(?,?)", (body.action[:40], time.time()))
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- yapay zekâ (kullanıcının kendi API anahtarı)
+class AiKey(BaseModel):
+    key: str
+
+
+def ai_info() -> dict:
+    return {"configured": bool(CFG.get("ai_key")), "provider": CFG.get("ai_provider")}
+
+
+@app.get("/api/ai")
+def api_ai():
+    return ai_info()
+
+
+@app.post("/api/ai")
+def api_ai_set(body: AiKey, request: Request):
+    require_key(request)
+    k = body.key.strip()
+    if not 20 <= len(k) <= 300 or not k.isascii() or any(c.isspace() for c in k):
+        raise HTTPException(400, "Bu bir API anahtarına benzemiyor")
+    try:
+        CFG["ai_provider"] = ai.check(k)
+        CFG["ai_key"] = ai.seal(k)
+    except ai.AIError as e:
+        raise HTTPException(400, str(e)) from e
+    save_cfg(CFG)
+    return ai_info()
+
+
+@app.delete("/api/ai")
+def api_ai_del(request: Request):
+    require_key(request)
+    CFG.pop("ai_key", None)
+    CFG.pop("ai_provider", None)
+    save_cfg(CFG)
+    return ai_info()
+
+
+@app.post("/api/speed/ai")
+def api_speed_ai(request: Request):
+    require_key(request)
+    if not CFG.get("ai_key"):
+        raise HTTPException(400, "Önce API anahtarı girin")
+    runs = speed_runs(1)
+    if not runs:
+        raise HTTPException(400, "Önce ağı ölçün")
+    try:
+        text = ai.comment(ai.unseal(CFG["ai_key"]), runs[0])
+    except ai.AIError as e:
+        raise HTTPException(502, str(e)) from e
+    data = {k: v for k, v in runs[0].items() if k not in ("id", "ts")} | {"ai": text}
+    with db() as con:
+        con.execute("UPDATE speed_runs SET data=? WHERE id=?", (json.dumps(data, ensure_ascii=False), runs[0]["id"]))
+    return {"text": text}
 
 
 # ---------------------------------------------------------------- arayüz dosyaları
@@ -551,7 +745,7 @@ def _log_to_file() -> None:
 
 
 def main() -> None:
-    global WATCHER
+    global WATCHER, REMOTE
     background = "--arka-plan" in sys.argv
     if background:
         _log_to_file()  # pythonw'da konsol yoktur
@@ -590,6 +784,11 @@ def main() -> None:
     WATCHER = watch.Watcher(db, modem_up, api_devices,
                             notify=lambda t, b: winutil.notify(t, b, f"http://localhost:{PORT}/"))
     WATCHER.start()
+    if winutil.IS_WIN:
+        REMOTE = remote.Remote(app, AGENT_DIR / "data", VERSION, pair_secret)
+        REMOTE.keep_awake = CFG.get("keep_awake", True)
+        if CFG.get("remote"):
+            REMOTE.start()
     ip = netutil.local_ip(CFG["router_host"])
     print(f"\n  {APP_NAME} ajanı v{VERSION}  ·  {time.strftime('%d.%m.%Y %H:%M')}")
     print(f"  Bu bilgisayar : http://localhost:{PORT}")
