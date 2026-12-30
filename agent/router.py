@@ -1,10 +1,11 @@
 """TP-Link EX20v modem erişimi (tplinkrouterc6u kütüphanesi ile).
 
-EX serisi modemler `user` kullanıcı adıyla ve yerel (local) parola ile giriş yapar.
+EX serisi modemler genellikle `user` ya da `admin` kullanıcı adıyla ve yerel (local) parola ile giriş yapar.
 Modem aynı anda tek yönetici oturumuna izin verdiği için her işlem: giriş → işlem → çıkış.
 """
 from __future__ import annotations
 
+import re
 import ssl
 import threading
 import urllib.request
@@ -14,6 +15,7 @@ import credentials
 try:
     from tplinkrouterc6u import (Connection, TPLinkEXClient, TPLinkEXClientGCM,
                                  TPLinkEXClientGCMOAEP, TplinkRouterProvider)
+    from tplinkrouterc6u.client.mr200 import TPLinkMR200Client
     AVAILABLE = True
 except Exception:  # kütüphane yoksa ajan yine çalışır, yalnızca modem kontrolü kapanır
     AVAILABLE = False
@@ -35,6 +37,37 @@ def _url(host: str) -> str:
     return host if host.startswith("http") else f"http://{host}"
 
 
+def _web_login(host: str, pw: str, user: str):
+    """Modem klasik web girişini (cgi/getParm) kullanıyorsa istemciyi döner; değilse None.
+
+    TR EX20v yazılımı böyledir: EX istemcileri 500 alır, yalnızca MR200 istemcisi uyar.
+    """
+    try:
+        r = TPLinkMR200Client(host, pw, user, timeout=15)
+        return r if r.supports() else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def refusal(page: str, user: str) -> str:
+    """Reddedilen girişten sonra modemin giriş sayfasından anlaşılır bir neden çıkarır."""
+    wait = re.search(r"var forbidTime=(\d+)", page)
+    if wait and int(wait.group(1)) > 0:
+        return ("Modem çok sayıda hatalı deneme yüzünden girişi geçici olarak kilitledi. "
+                "Birkaç dakika bekleyip yeniden deneyin.")
+    other = "user" if user == "admin" else "admin"
+    return (f"Modem bu bilgileri kabul etmedi (kullanıcı adı: {user}). Kullanıcı adını '{other}' yapıp deneyin. "
+            f"Olmazsa tarayıcıda modem sayfasına aynı ad ve parolayla girebildiğinizi denetleyin.")
+
+
+def _login_page(host: str) -> str:
+    try:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(host + "/", timeout=5) as r:
+            return r.read(60000).decode("utf-8", "replace")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def _candidates():
     return [TPLinkEXClient, TPLinkEXClientGCM, TPLinkEXClientGCMOAEP]
 
@@ -46,6 +79,13 @@ def _connect(cfg: dict):
     if not pw:
         raise RouterError("Modem parolası ayarlanmamış")
     key = host
+    web = _web_login(host, pw, user)
+    if web:  # başka istemci deneme: her deneme modemin hatalı giriş sayacını artırır
+        try:
+            web.authorize()
+            return web
+        except Exception:  # noqa: BLE001
+            raise RouterError(refusal(_login_page(host), user)) from None
     errors = []
     order = ([_cls_cache[key]] if key in _cls_cache else []) + [c for c in _candidates() if c is not _cls_cache.get(key)]
     for cls in order:
@@ -63,8 +103,9 @@ def _connect(cfg: dict):
         return r
     except Exception as e:  # noqa: BLE001
         errors.append(f"Provider: {e}")
-    raise RouterError("Modeme giriş yapılamadı. Parolayı ve kullanıcı adını (EX serisi: user) kontrol edin. "
-                      + " | ".join(errors[-2:]))
+    print("Modem girişi başarısız:", " | ".join(errors[-4:]), flush=True)  # ayrıntı yalnız günlükte
+    raise RouterError("Modeme giriş yapılamadı. Modemin açık, adresin, kullanıcı adının ve parolanın doğru "
+                      "olduğunu denetleyin.")
 
 
 def _session(cfg: dict, fn):
@@ -181,7 +222,9 @@ def try_login(cfg: dict, extra: list | None = None) -> dict:
         test = {**cfg, "router_user": user, "router_password": pw}
         try:
             info = status(test)
-        except Exception:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001
+            if "kilitledi" in str(e):
+                break
             continue
         return {
             "found": True, "username": user, "password": pw, "note": note,
