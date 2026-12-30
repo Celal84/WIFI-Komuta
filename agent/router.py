@@ -5,17 +5,19 @@ Modem aynı anda tek yönetici oturumuna izin verdiği için her işlem: giriş 
 """
 from __future__ import annotations
 
-import re
+import json
 import ssl
 import threading
+import time
 import urllib.request
 
 import credentials
+from yollar import DATA
 
 try:
     from tplinkrouterc6u import (Connection, TPLinkEXClient, TPLinkEXClientGCM,
                                  TPLinkEXClientGCMOAEP, TplinkRouterProvider)
-    from tplinkrouterc6u.client.mr200 import TPLinkMR200Client
+    import ex20v
     AVAILABLE = True
 except Exception:  # kütüphane yoksa ajan yine çalışır, yalnızca modem kontrolü kapanır
     AVAILABLE = False
@@ -37,35 +39,64 @@ def _url(host: str) -> str:
     return host if host.startswith("http") else f"http://{host}"
 
 
-def _web_login(host: str, pw: str, user: str):
-    """Modem klasik web girişini (cgi/getParm) kullanıyorsa istemciyi döner; değilse None.
+# ---------------------------------------------------------------- klasik web girişli modem (EX20v): tek kapı
+on_block = None  # server.py: "giriş durduruldu" bayrağını kalıcı yazar
+_backoff = {"until": 0.0, "step": 30}
+_own_stale = False  # kendi oturumumuz modemde açık kalmış olabilir
+_cache: dict = {}
+BLOCKED = ("Modem kayıtlı kullanıcı adı ya da parolayı kabul etmedi; modem kilitlenmesin diye otomatik giriş durduruldu. "
+           "Bilgisayardaki programda Modem sekmesinden parolayı yeniden kaydedin.")
 
-    TR EX20v yazılımı böyledir: EX istemcileri 500 alır, yalnızca MR200 istemcisi uyar.
-    """
+
+def _wait(msg: str) -> RouterError:
+    _backoff["until"] = time.time() + _backoff["step"]
+    _backoff["step"] = min(_backoff["step"] * 2, 600)
+    return RouterError(msg)
+
+
+def _web_login(host: str, cfg: dict, state: dict):
+    """Güvenlik kurallarından geçirip tek giriş denemesi yapar. state: ex20v.probe sonucu."""
+    global _own_stale
+    background = cfg.get("background")
+    if cfg.get("router_blocked"):
+        raise RouterError(BLOCKED)
+    if state["tries"] >= 5:
+        raise RouterError(f"Modem girişi kilitli. {state['wait'] // 60 + 1} dakika bekleyin.")
+    if state["tries"] >= 3:
+        raise RouterError(f"Modemde {state['tries']} hatalı deneme birikmiş; kilitlenmesin diye denenmedi. "
+                          "Tarayıcıda modem sayfasına bir kez doğru parolayla girin.")
+    if background and state["logged"] and not _own_stale:
+        raise RouterError("Modemde başka bir oturum açık.")
+    if background and time.time() < _backoff["until"]:
+        raise RouterError("Modem girişi kısa süre bekletiliyor.")
+    client = ex20v.EX20vClient(host, cfg["router_password"], cfg.get("router_user") or "admin")
     try:
-        r = TPLinkMR200Client(host, pw, user, timeout=15)
-        return r if r.supports() else None
-    except Exception:  # noqa: BLE001
-        return None
+        client.authorize()
+    except ex20v.Refused as e:
+        if e.ret == 71233 or ex20v.probe(host)["tries"] > state["tries"]:
+            if on_block and not cfg.get("trial"):
+                on_block()
+            other = "user" if cfg.get("router_user") == "admin" else "admin"
+            raise RouterError(f"Modem bu kullanıcı adı ve parolayı kabul etmedi. Parolayı denetleyin ya da kullanıcı "
+                              f"adını '{other}' yapın. (Modem kodu: {e.ret})") from None
+        raise _wait(f"Modem girişi şu an kabul etmedi (kod: {e.ret}). Biraz sonra yeniden deneyin.") from None
+    except ex20v.TokenMissing:
+        _own_stale = True
+        raise _wait("Modem girişi kabul etti ama oturum açılamadı. Biraz sonra yeniden deneyin.") from None
+    except Exception as e:  # noqa: BLE001 — ayrıntıda şifreli parola olabilir, yalnız tür yazılır
+        print("Modem girişi hatası:", type(e).__name__, flush=True)
+        raise _wait("Modem yanıt vermedi. Biraz sonra yeniden deneyin.") from None
+    _backoff.update(until=0.0, step=30)
+    return client
 
 
-def refusal(page: str, user: str) -> str:
-    """Reddedilen girişten sonra modemin giriş sayfasından anlaşılır bir neden çıkarır."""
-    wait = re.search(r"var forbidTime=(\d+)", page)
-    if wait and int(wait.group(1)) > 0:
-        return ("Modem çok sayıda hatalı deneme yüzünden girişi geçici olarak kilitledi. "
-                "Birkaç dakika bekleyip yeniden deneyin.")
-    other = "user" if user == "admin" else "admin"
-    return (f"Modem bu bilgileri kabul etmedi (kullanıcı adı: {user}). Kullanıcı adını '{other}' yapıp deneyin. "
-            f"Olmazsa tarayıcıda modem sayfasına aynı ad ve parolayla girebildiğinizi denetleyin.")
-
-
-def _login_page(host: str) -> str:
+def _logout(r) -> None:
+    global _own_stale
     try:
-        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(host + "/", timeout=5) as r:
-            return r.read(60000).decode("utf-8", "replace")
+        r.logout()
+        _own_stale = False
     except Exception:  # noqa: BLE001
-        return ""
+        _own_stale = True
 
 
 def _candidates():
@@ -79,13 +110,13 @@ def _connect(cfg: dict):
     if not pw:
         raise RouterError("Modem parolası ayarlanmamış")
     key = host
-    web = _web_login(host, pw, user)
-    if web:  # başka istemci deneme: her deneme modemin hatalı giriş sayacını artırır
-        try:
-            web.authorize()
-            return web
-        except Exception:  # noqa: BLE001
-            raise RouterError(refusal(_login_page(host), user)) from None
+    state = ex20v.probe(host)
+    if not state["reachable"]:
+        raise RouterError("Modeme ulaşılamadı. Bilgisayarın modeme bağlı olduğunu ve adresi denetleyin.")
+    if state["web"]:  # başka istemci denenmez: her deneme modemin hatalı giriş sayacını artırır
+        return _web_login(host, cfg, state)
+    if cfg.get("router_web"):
+        raise RouterError("Modem yanıt vermedi. Biraz sonra yeniden deneyin.")
     errors = []
     order = ([_cls_cache[key]] if key in _cls_cache else []) + [c for c in _candidates() if c is not _cls_cache.get(key)]
     for cls in order:
@@ -114,17 +145,17 @@ def _session(cfg: dict, fn):
         try:
             return fn(r)
         finally:
-            try:
-                r.logout()
-            except Exception:  # noqa: BLE001
-                pass
-
+            _logout(r)
 
 def _conn_name(t) -> str:
     return getattr(t, "value", str(t)) if t is not None else "unknown"
 
 
 def status(cfg: dict) -> dict:
+    key = (cfg.get("router_host"), cfg.get("router_user"), cfg.get("router_password"), bool(cfg.get("router_blocked")))
+    if _cache.get("key") == key and time.time() - _cache["at"] < 30:
+        return _cache["value"]
+
     def fn(r):
         s = r.get_status()
         fw = None
@@ -151,12 +182,47 @@ def status(cfg: dict) -> dict:
             "devices": devices,
             "can_block": hasattr(r, "block_device"),
         }
-    return _session(cfg, fn)
+    try:
+        value = _session(cfg, fn)
+    except RouterError:
+        raise
+    except Exception as e:  # noqa: BLE001
+        print("Modem verisi okunamadı:", type(e).__name__, flush=True)
+        raise RouterError("Modeme giriş yapıldı ama cihaz ve Wi-Fi bilgileri henüz okunamıyor.") from None
+    _cache.update(key=key, at=time.time(), value=value)
+    return value
+
+
+def connect(cfg: dict) -> dict:
+    """Parolayı kaydetmeden önceki deneme: giriş yeterlidir; okunabilen veriler sınama raporuna yazılır."""
+    if not AVAILABLE:
+        raise RouterError("Modem kütüphanesi kurulu değil")
+    host = _url(cfg.get("router_host") or "192.168.1.1")
+    state = ex20v.probe(host)
+    if not state["web"]:
+        info = status(cfg)
+        return {"client": info["client"], "firmware": info["firmware"], "web": False, "readable": True}
+    report = {"before": state}
+    with _lock:
+        r = _web_login(host, {**cfg, "trial": True, "router_blocked": False, "background": False}, state)
+        try:
+            report["objects"] = r.diagnose()
+        finally:
+            _logout(r)
+    report["after"] = ex20v.probe(host)
+    try:
+        (DATA / "tani.json").write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
+    except OSError:
+        pass
+    _cache.clear()
+    readable = any(o.get("count") and o.get("fields") for o in report["objects"])
+    return {"client": type(r).__name__, "firmware": None, "web": True, "readable": readable}
 
 
 def set_wifi(cfg: dict, band: str, enable: bool) -> None:
     if band not in WIFI_MAP:
         raise RouterError("Geçersiz bant")
+    _cache.clear()
     _session(cfg, lambda r: r.set_wifi(getattr(Connection, WIFI_MAP[band]), enable))
 
 
@@ -202,33 +268,3 @@ def detect_brand(host: str, timeout: float = 4.0) -> dict:
         except Exception:  # noqa: BLE001
             continue
     return {"reachable": reachable, "brand": credentials.detect_brand(body, hdr)}
-
-
-def try_login(cfg: dict, extra: list | None = None) -> dict:
-    """Varsayılan kullanıcı adı/parolaları sırayla deneyip ilk çalışanı bildirir.
-
-    Parolayı KAYDETMEZ; yalnızca hangi bilgilerle girilebildiğini döndürür. Çalışan
-    bir varsayılan bulunursa güvenlik uyarısı (is_default) ile birlikte verir.
-    """
-    host = cfg.get("router_host") or "192.168.1.1"
-    det = detect_brand(host)
-    if not det["reachable"]:
-        raise RouterError("Modeme ulaşılamadı. Aynı ağda ve adresin doğru olduğundan emin olun.")
-    tried = 0
-    for user, pw, note in credentials.candidates(det.get("brand"), extra):
-        tried += 1
-        if tried > 14:  # modemi kilitlememek için deneme sayısını sınırla
-            break
-        test = {**cfg, "router_user": user, "router_password": pw}
-        try:
-            info = status(test)
-        except Exception as e:  # noqa: BLE001
-            if "kilitledi" in str(e):
-                break
-            continue
-        return {
-            "found": True, "username": user, "password": pw, "note": note,
-            "brand": det.get("brand"), "is_default": credentials.is_default(user, pw),
-            "firmware": info.get("firmware"), "client": info.get("client"), "tried": tried,
-        }
-    return {"found": False, "brand": det.get("brand"), "tried": tried}

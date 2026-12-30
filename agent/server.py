@@ -36,7 +36,7 @@ import watch  # noqa: E402
 import winutil  # noqa: E402
 from yollar import DATA, FROZEN, ROOT  # noqa: E402
 
-VERSION = "1.6.1"
+VERSION = "1.7.0"
 APP_NAME = "EX20v Ağ Kontrol Merkezi"
 HOME_TITLE = "Ev Ağım"  # telefonda Ana Ekran simgesinin adı (internet sürümü: "Ağ Kontrol")
 DB_PATH = DATA / "ex20v.db"
@@ -67,10 +67,12 @@ def load_cfg() -> dict:
         except ValueError:
             cfg = {}
     changed = any(k in cfg for k in SECRET_FIELDS)  # 1.5.0 ve öncesinin düz metin kaydı: şifreleyerek yeniden yaz
+    cfg.pop("_sealed_bad", None)
     for k, v in (cfg.pop("sealed", None) or {}).items():
         try:
             cfg[k] = ai.unseal(v)
         except (ai.AIError, ValueError):
+            cfg.setdefault("_sealed_bad", {})[k] = v  # silinmez, dosyada kalır
             print(f"  Kayıtlı {k} okunamadı, yeniden girilmesi gerekir.", flush=True)
     if not cfg.get("agent_key"):
         cfg["agent_key"] = f"{secrets.randbelow(10**6):06d}"
@@ -85,12 +87,20 @@ def load_cfg() -> dict:
 
 def save_cfg(cfg: dict) -> None:
     CFG_PATH.parent.mkdir(exist_ok=True)
-    out = {k: v for k, v in cfg.items() if k not in SECRET_FIELDS}
-    out["sealed"] = {k: ai.seal(cfg[k]) for k in SECRET_FIELDS if cfg.get(k)}
+    out = {k: v for k, v in cfg.items() if k not in SECRET_FIELDS and k != "_sealed_bad"}
+    out["sealed"] = {**cfg.get("_sealed_bad", {}), **{k: ai.seal(cfg[k]) for k in SECRET_FIELDS if cfg.get(k)}}
     CFG_PATH.write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 CFG = load_cfg()
+
+
+def _router_block() -> None:
+    CFG["router_blocked"] = True
+    save_cfg(CFG)
+
+
+router.on_block = _router_block
 
 
 # ---------------------------------------------------------------- veritabanı
@@ -202,7 +212,8 @@ def router_call(fn, *a, **kw):
     except HTTPException:
         raise
     except Exception as e:  # noqa: BLE001
-        raise HTTPException(502, f"Modem hatası: {e}") from e
+        print("Modem hatası:", type(e).__name__, flush=True)
+        raise HTTPException(502, "Modem işlemi tamamlanamadı.") from None
 
 
 # ---------------------------------------------------------------- genel
@@ -256,7 +267,11 @@ def api_devices():
         return scan_devices()
 
 
-def scan_devices() -> dict:
+def scan_background() -> dict:
+    with _scan_lock:
+        return scan_devices(background=True)
+
+def scan_devices(background: bool = False) -> dict:
     now = time.time()
     fresh = []
     found: dict[str, dict] = {}
@@ -267,7 +282,7 @@ def scan_devices() -> dict:
     router_info, router_err = None, None
     if CFG.get("router_password"):
         try:
-            router_info = router.status(CFG)
+            router_info = router.status({**CFG, "background": True} if background else CFG)
             for rd in router_info["devices"]:
                 cur = found.get(rd["mac"], {"self": False})
                 found[rd["mac"]] = {**cur, "ip": rd["ip"] or cur.get("ip", ""), "mac": rd["mac"],
@@ -382,13 +397,6 @@ class MacBody(BaseModel):
     name: str = ""
 
 
-class TryDefaults(BaseModel):
-    host: str = "192.168.1.1"
-    save: bool = False                 # bulunan bilgiyi kaydet (otomatik giriş)
-    username: str | None = None        # kullanıcının bildiği çift (varsa önce denenir)
-    password: str | None = None
-
-
 @app.get("/api/router/detect")
 def api_router_detect(host: str | None = None):
     try:
@@ -397,41 +405,34 @@ def api_router_detect(host: str | None = None):
         raise HTTPException(502, f"Algılama hatası: {e}") from e
 
 
-@app.post("/api/router/try-defaults")
-def api_router_try_defaults(body: TryDefaults, request: Request):
-    require_key(request)
-    cfg = {**CFG, "router_host": body.host.strip()}
-    extra = [(body.username, body.password or "")] if body.username else None
-    try:
-        res = router.try_login(cfg, extra)
-    except router.RouterError as e:
-        raise HTTPException(502, str(e)) from e
-    if res.get("found") and body.save:
-        CFG.update({"router_host": body.host.strip(), "router_user": res["username"], "router_password": res["password"]})
-        save_cfg(CFG)
-        res["saved"] = True
-    return res
-
-
 @app.post("/api/router/config")
 def api_router_config(body: RouterCfg, request: Request):
     require_key(request)
+    if not _is_loopback(request):
+        raise HTTPException(403, "Modem parolası yalnızca bilgisayardaki programdan kaydedilir")
     test = {**CFG, "router_host": body.host.strip(), "router_user": body.username.strip() or "user",
             "router_password": body.password}
     try:
-        info = router.status(test)
-    except Exception as e:  # noqa: BLE001
+        info = router.connect(test)
+    except router.RouterError as e:
         raise HTTPException(502, str(e)) from e
+    except Exception as e:  # noqa: BLE001
+        print("Modem bağlantısı hatası:", type(e).__name__, flush=True)
+        raise HTTPException(502, "Modeme bağlanılamadı. Biraz sonra yeniden deneyin.") from None
     CFG.update({k: test[k] for k in ("router_host", "router_user", "router_password")})
+    CFG.update(router_blocked=False, router_web=info["web"])
+    CFG.get("_sealed_bad", {}).pop("router_password", None)
     save_cfg(CFG)
-    return {"ok": True, "client": info["client"], "firmware": info["firmware"],
+    return {"ok": True, "client": info["client"], "firmware": info["firmware"], "readable": info["readable"],
             "is_default": credentials.is_default(test["router_user"], test["router_password"])}
 
 
 @app.delete("/api/router/config")
 def api_router_forget(request: Request):
     require_key(request)
-    CFG.pop("router_password", None)
+    for k in ("router_password", "router_blocked", "router_web"):
+        CFG.pop(k, None)
+    CFG.get("_sealed_bad", {}).pop("router_password", None)
     save_cfg(CFG)
     return {"ok": True}
 
@@ -846,7 +847,7 @@ def main() -> None:
     elif FROZEN and winutil.run_value() and not winutil.autostart():
         winutil.set_autostart(True)  # eski baslat.bat kaydını bu programa çevir
     threading.Thread(target=netutil.ensure_oui, daemon=True).start()
-    WATCHER = watch.Watcher(db, modem_up, api_devices,
+    WATCHER = watch.Watcher(db, modem_up, scan_background,
                             notify=lambda t, b: winutil.notify(t, b, f"http://localhost:{PORT}/"))
     WATCHER.start()
     if winutil.IS_WIN:
