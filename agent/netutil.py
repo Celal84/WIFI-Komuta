@@ -17,8 +17,7 @@ import urllib.request
 from pathlib import Path
 
 IS_WIN = platform.system() == "Windows"
-DATA_DIR = Path(__file__).resolve().parent / "data"
-DATA_DIR.mkdir(exist_ok=True)
+from yollar import DATA as DATA_DIR  # noqa: E402
 _NO_WINDOW = 0x08000000 if IS_WIN else 0
 
 

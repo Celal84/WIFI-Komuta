@@ -1,0 +1,61 @@
+name: Windows kurulum dosyası
+
+on:
+  push:
+    tags: ["EX20v_Ag_Kontrol_Merkezi_v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  derle:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: agent/requirements*.txt
+      - run: pip install -r agent/requirements.txt -r agent/requirements-windows.txt
+      - run: python -m unittest discover -s agent/tests
+      - name: Programı derle
+        shell: bash
+        run: |
+          mkdir -p build
+          python -c "from PIL import Image; Image.open('icons/icon-512.png').convert('RGBA').save('build/simge.ico', sizes=[(s,s) for s in (16,24,32,48,64,128,256)])"
+          pyinstaller --noconfirm --windowed --name AgKontrol --icon build/simge.ico --paths agent \
+            --hidden-import server --collect-submodules uvicorn \
+            --add-data "index.html;." --add-data "manifest.json;." --add-data "sw.js;." --add-data "VERSION;." --add-data "icons;icons" \
+            agent/masaustu.py
+      - name: Kurulum dosyasını üret
+        shell: pwsh
+        run: |
+          $v = (Get-Content VERSION -Raw).Trim()
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DSurum=$v" windows\kurulum.iss
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Kurulu programı dene
+        shell: pwsh
+        run: |
+          $v = (Get-Content VERSION -Raw).Trim()
+          # -Wait kullanılmaz: kurulumun açtığı programın kapanmasını da bekler
+          $p = Start-Process -PassThru "dist\Ag_Kontrol_Merkezi_Kurulum_v$v.exe" "/VERYSILENT /SUPPRESSMSGBOXES"
+          if (-not $p.WaitForExit(120000)) { throw "Kurulum bitmedi" }
+          $h = $null
+          foreach ($i in 1..40) { try { $h = Invoke-RestMethod http://localhost:8080/api/health; break } catch { Start-Sleep 1 } }
+          if ($h.version -ne $v -or -not $h.desktop) { Get-Content "$env:LOCALAPPDATA\AgKontrolMerkezi\ajan.log" -ErrorAction SilentlyContinue; throw "Program açılmadı" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kurulum
+          path: dist/Ag_Kontrol_Merkezi_Kurulum_*.exe
+      - name: Release'e ekle
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes "Windows kurulum dosyası ektedir."
+          gh release upload "$GITHUB_REF_NAME" dist/Ag_Kontrol_Merkezi_Kurulum_*.exe --clobber
