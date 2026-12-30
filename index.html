@@ -353,7 +353,7 @@ th:first-child,td:first-child{text-align:left;max-width:9.5rem;overflow:hidden;t
    EX20v Ağ Kontrol Merkezi — tek dosya PWA (derleme yok, harici çerçeve yok)
    Sürüm 4 yerde birlikte güncellenir: VERSION dosyası, bu dosya, agent/server.py, sw.js
    ===================================================================== */
-const VERSION = '1.6.0';
+const VERSION = '1.6.1';
 const APP = 'EX20v Ağ Kontrol Merkezi';
 const GATEWAY = '192.168.1.1';
 const CF = 'https://speed.cloudflare.com';
@@ -1246,7 +1246,7 @@ function vModem() {
     <details class="mt-s"><summary class="linkish" style="font-size:14px">Gelişmiş ${ic('chevron-right', 'chev')}</summary>
       <div class="grid2 mt-s"><label class="field"><span>Modem adresi</span><input id="rt-host" value="${esc(i.router_host || GATEWAY)}" inputmode="url" autocapitalize="off"></label>
       <label class="field"><span>Kullanıcı adı</span><input id="rt-user" value="user" autocapitalize="off"></label></div>
-      <p class="hint mt-s">EX20v'de kullanıcı adı çoğunlukla <b>user</b>'dır. TP-Link ID ile değil, yerel parola ile giriş yapılır.</p></details>
+      <p class="hint mt-s">EX20v'de kullanıcı adı yazılıma göre <b>admin</b> ya da <b>user</b> olur; modem arayüzüne hangisiyle giriyorsanız onu yazın. TP-Link ID ile değil, yerel parola ile giriş yapılır.</p></details>
     <div class="stack mt"><button class="btn primary block" id="rt-btn" onclick="saveRouter()">${ic('link')} Bağlan</button>
       <button class="btn ghost block" onclick="tryDefaults()">${ic('wand-sparkles')} Şifremi Bilmiyorum — Otomatik Dene</button>
       ${i.router_configured ? `<button class="btn ghost block" onclick="forgetRouter()">${ic('unlink')} Parolayı Unut</button>` : ''}</div>
