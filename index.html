@@ -353,7 +353,7 @@ th:first-child,td:first-child{text-align:left;max-width:9.5rem;overflow:hidden;t
    EX20v Ağ Kontrol Merkezi — tek dosya PWA (derleme yok, harici çerçeve yok)
    Sürüm 4 yerde birlikte güncellenir: VERSION dosyası, bu dosya, agent/server.py, sw.js
    ===================================================================== */
-const VERSION = '1.6.1';
+const VERSION = '1.7.0';
 const APP = 'EX20v Ağ Kontrol Merkezi';
 const GATEWAY = '192.168.1.1';
 const CF = 'https://speed.cloudflare.com';
@@ -1242,15 +1242,15 @@ function vModem() {
   const i = S.agent.info, R = S.router;
   const login = `<section class="card">
     <div class="flex"><span class="bi">${ic('key-round')}</span><div class="grow"><div class="h3">${i.router_configured ? 'Modem parolası' : 'Modeme bağlanın'}</div><p class="sub" style="margin-top:2px">${i.router_configured ? 'Parolayı değiştirdiyseniz yeniden girin.' : 'Modem arayüzüne girerken kullandığınız parolayı bir kez girin.'}</p></div></div>
-    <label class="field mt"><span>Modem parolası</span><input id="rt-pass" type="password" autocomplete="current-password" enterkeyhint="go"></label>
+    ${isPcScreen() ? `<div class="grid2 mt"><label class="field"><span>Kullanıcı adı</span><input id="rt-user" value="admin" autocapitalize="off"></label>
+      <label class="field"><span>Modem parolası</span><input id="rt-pass" type="password" autocomplete="current-password" enterkeyhint="go"></label></div>
     <details class="mt-s"><summary class="linkish" style="font-size:14px">Gelişmiş ${ic('chevron-right', 'chev')}</summary>
-      <div class="grid2 mt-s"><label class="field"><span>Modem adresi</span><input id="rt-host" value="${esc(i.router_host || GATEWAY)}" inputmode="url" autocapitalize="off"></label>
-      <label class="field"><span>Kullanıcı adı</span><input id="rt-user" value="user" autocapitalize="off"></label></div>
-      <p class="hint mt-s">EX20v'de kullanıcı adı yazılıma göre <b>admin</b> ya da <b>user</b> olur; modem arayüzüne hangisiyle giriyorsanız onu yazın. TP-Link ID ile değil, yerel parola ile giriş yapılır.</p></details>
-    <div class="stack mt"><button class="btn primary block" id="rt-btn" onclick="saveRouter()">${ic('link')} Bağlan</button>
-      <button class="btn ghost block" onclick="tryDefaults()">${ic('wand-sparkles')} Şifremi Bilmiyorum — Otomatik Dene</button>
+      <label class="field mt-s"><span>Modem adresi</span><input id="rt-host" value="${esc(i.router_host || GATEWAY)}" inputmode="url" autocapitalize="off"></label>
+      <p class="hint mt-s">Modem sayfasına hangi kullanıcı adıyla giriyorsanız onu yazın (genellikle admin ya da user). TP-Link ID değil, yerel parola.</p></details>
+    <div class="stack mt"><button class="btn primary block" id="rt-btn" onclick="saveRouter()">${ic('link')} Kaydet ve Bağlan</button>
       ${i.router_configured ? `<button class="btn ghost block" onclick="forgetRouter()">${ic('unlink')} Parolayı Unut</button>` : ''}</div>
-    <p class="hint mt-s">Parola yalnızca evdeki bilgisayarınızda saklanır. Modem arayüzü başka bir yerde açıksa önce oradan çıkış yapın.</p>
+    <p class="hint mt-s">Bir kez yazmanız yeter: parola bu bilgisayarda şifreli saklanır, telefonda sorulmaz.</p>`
+    : `<p class="note mt">${ic('lock')}<span>Modem parolası yalnızca bilgisayardaki <b>Ağ Kontrol Merkezi</b> programından bir kez kaydedilir. Telefonda ayrıca girmeniz gerekmez.</span></p>`}
   </section>`;
   if (!i.router_configured) return `${login}${guidesBlock()}<div class="stack">${modemBtn}</div>`;
   const u = R && R.wan_uptime, up = !u ? ['—', ''] : u >= 86400 ? [Math.floor(u / 86400), `gün ${Math.floor(u % 86400 / 3600)} sa`] : u >= 3600 ? [Math.floor(u / 3600), `sa ${Math.floor(u % 3600 / 60)} dk`] : [Math.floor(u / 60), 'dk'];
@@ -1285,46 +1285,17 @@ async function loadRouter(silent = false) {
   catch (e) { S.routerError = e.message; }
   finally { S.routerLoading = false; if (S.tab === 'modem' && !S.page) render(); }
 }
+const isPcScreen = () => !S.agent.token && ['localhost', '127.0.0.1'].includes(location.hostname);
 async function saveRouter() {
-  const body = { host: ($('#rt-host').value || GATEWAY).trim(), username: ($('#rt-user').value || 'user').trim(), password: $('#rt-pass').value };
+  const body = { host: ($('#rt-host').value || GATEWAY).trim(), username: ($('#rt-user').value || 'admin').trim(), password: $('#rt-pass').value };
   if (!body.password) return toast('Modem parolasını girin');
+  if (body.password.length > 15) return toast('Modem parolası en çok 15 karakter olabilir', 4000);
   const btn = $('#rt-btn'); btn.disabled = true; btn.innerHTML = `${ic('loader-circle', 'spin')} Bağlanılıyor…`;
   try {
     const r = await guarded(() => api('/api/router/config', { method: 'POST', body: JSON.stringify(body) }));
     S.agent.info.router_configured = true; S.agent.info.router_host = body.host; S.pwDefault = !!r.is_default; S.router = null; S.routerError = null;
-    toast('Modeme bağlandı' + (r.firmware && r.firmware.model ? `: ${r.firmware.model}` : '')); render(true);
+    toast(r.readable ? 'Modeme bağlandı, parola kaydedildi' : 'Parola kaydedildi. Modem bilgileri henüz okunamıyor.', 5000); render(true);
   } catch (e) { fail(e, 'Bağlanılamadı'); const b = $('#rt-btn'); if (b) { b.disabled = false; b.innerHTML = `${ic('link')} Bağlan`; } }
-}
-async function tryDefaults() {
-  const host = (($('#rt-host') || {}).value || S.agent.info.router_host || GATEWAY).trim();
-  sheet(`${sheetHead('Otomatik Deneniyor', 'Markanıza göre yaygın şifreler sırayla deneniyor')}
-    <div class="center" style="padding:28px 0">${ic('loader-circle', 'spin')}<p class="sub mt-s">Bu işlem yarım dakika sürebilir…</p></div>`);
-  try {
-    const r = await guarded(() => api('/api/router/try-defaults', { method: 'POST', body: JSON.stringify({ host }) }));
-    if (!r.found) {
-      sheet(`${sheetHead('Bulunamadı', r.brand ? `Algılanan marka: ${esc(r.brand)}` : '')}
-        <p class="p">Yaygın varsayılan şifreler işe yaramadı; parolanız değiştirilmiş olabilir. Bu iyi bir şeydir.</p>
-        <p class="hint mt-s">Modem arayüzüne girerken kullandığınız parolayı yukarıdaki alana elle girin. Parolayı hatırlamıyorsanız modemin arkasındaki etikete bakın veya modemi sıfırlayın.</p>
-        <button class="btn ghost block mt" onclick="closeSheet()">Tamam</button>`);
-      return;
-    }
-    const pw = r.password || '(boş)';
-    sheet(`${sheetHead('Giriş Bilgisi Bulundu', r.brand ? `${esc(r.brand)}${r.firmware && r.firmware.model ? ' · ' + esc(r.firmware.model) : ''}` : '')}
-      <div class="kv"><div><span>Kullanıcı adı</span><button class="linkish mono" data-copy="${esc(r.username)}" data-label="Kopyalandı">${esc(r.username)} ${ic('copy')}</button></div>
-        <div><span>Parola</span><button class="linkish mono" data-copy="${esc(r.password)}" data-label="Kopyalandı">${esc(pw)} ${ic('copy')}</button></div></div>
-      ${r.is_default ? `<p class="note warn mt">${ic('shield-alert')}<span>Bu fabrika varsayılanıdır. Başkaları da modeminize girebilir; bağlandıktan sonra parolayı değiştirmeniz önerilir.</span></p>` : ''}
-      <div class="stack mt"><button class="btn primary block" id="td-btn" onclick="saveDefaults('${encodeURIComponent(host)}','${encodeURIComponent(r.username)}','${encodeURIComponent(r.password)}')">${ic('link')} Bu Bilgiyle Bağlan</button>
-        <a class="btn ghost block" href="http://${esc(host)}" target="_blank" rel="noopener">${ic('external-link')} Modem Arayüzünü Aç</a></div>`);
-  } catch (e) { closeSheet(); fail(e, 'Denenemedi'); }
-}
-async function saveDefaults(host, user, pass) {
-  const btn = $('#td-btn'); if (btn) { btn.disabled = true; btn.innerHTML = `${ic('loader-circle', 'spin')} Bağlanılıyor…`; }
-  const body = { host: decodeURIComponent(host), username: decodeURIComponent(user), password: decodeURIComponent(pass) };
-  try {
-    const r = await guarded(() => api('/api/router/config', { method: 'POST', body: JSON.stringify(body) }));
-    S.agent.info.router_configured = true; S.agent.info.router_host = body.host; S.pwDefault = !!r.is_default; S.router = null; S.routerError = null;
-    closeSheet(); toast('Modeme bağlandı'); render(true);
-  } catch (e) { fail(e, 'Bağlanılamadı'); const b = $('#td-btn'); if (b) { b.disabled = false; b.innerHTML = `${ic('link')} Bu Bilgiyle Bağlan`; } }
 }
 async function forgetRouter() {
   if (!await ask({ title: 'Parola unutulsun mu?', text: 'Modem kontrolü kapanır; yeniden açmak için parolayı tekrar girmeniz gerekir.', ok: 'Parolayı Unut', danger: true })) return;
