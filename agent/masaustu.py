@@ -127,7 +127,8 @@ def open_window() -> None:
     ctypes.WinDLL("shell32").SetCurrentProcessExplicitAppUserModelID("Celal84.AgKontrolMerkezi")
     import webview
     webview.settings["ALLOW_DOWNLOADS"] = True
-    win = webview.create_window(TITLE, html=WAITING % "Ağ Kontrol Merkezi açılıyor…", width=520, height=900,
+    win = webview.create_window(TITLE, html=WAITING % "Ağ Kontrol Merkezi açılıyor…", width=520,
+                                height=min(900, _user32().GetSystemMetrics(1) - 90),
                                 min_size=(380, 560), text_select=True)
 
     def boot() -> None:
