@@ -28,7 +28,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ai  # noqa: E402
 import araclar  # noqa: E402
 import credentials  # noqa: E402
-import doktor  # noqa: E402
+import doktor
+import kesif  # noqa: E402
 import guncelle  # noqa: E402
 import netsh_parser  # noqa: E402
 import netutil  # noqa: E402
@@ -39,7 +40,7 @@ import watch  # noqa: E402
 import winutil  # noqa: E402
 from yollar import DATA, FROZEN, ROOT  # noqa: E402
 
-VERSION = "1.9.1"
+VERSION = "1.10.0"
 APP_NAME = "EX20v Ağ Kontrol Merkezi"
 HOME_TITLE = "Ev Ağım"  # telefonda Ana Ekran simgesinin adı (internet sürümü: "Ağ Kontrol")
 DB_PATH = DATA / "ex20v.db"
@@ -126,6 +127,10 @@ def init_db() -> None:
         CREATE TABLE IF NOT EXISTS speed_done(action TEXT PRIMARY KEY, ts REAL);
         """)
         araclar.init(con)
+        cols = {r[1] for r in con.execute("PRAGMA table_info(devices)")}
+        for col, kind in (("info", "TEXT DEFAULT ''"), ("info_ts", "REAL DEFAULT 0")):
+            if col not in cols:
+                con.execute(f"ALTER TABLE devices ADD COLUMN {col} {kind}")
 
 
 init_db()
@@ -263,6 +268,44 @@ class DeviceMeta(BaseModel):
 
 
 _scan_lock = threading.Lock()
+_id_lock = threading.Lock()
+IDENTIFY_EVERY = 6 * 3600
+
+
+def _info(row) -> dict:
+    try:
+        return json.loads(row["info"] or "{}") if row else {}
+    except (ValueError, KeyError, IndexError):
+        return {}
+
+
+def identify_devices(targets: dict[str, str]) -> None:
+    """targets: mac -> ip. Cihazların duyurduğu ad/marka/model okunup kaydedilir."""
+    if not targets or not _id_lock.acquire(blocking=False):
+        return
+    try:
+        found = kesif.identify(list(targets.values()), netutil.local_ip(CFG["router_host"]))
+        with db() as con:
+            for mac, ip in targets.items():
+                new = found.get(ip)
+                if new is None:
+                    continue
+                old = _info(con.execute("SELECT info FROM devices WHERE mac=?", (mac,)).fetchone())
+                # uyuyan cihaz bu turda susabilir: eski bilgi silinmez
+                merged = {**old, **{k: v for k, v in new.items() if v}}
+                con.execute("UPDATE devices SET info=?, info_ts=? WHERE mac=?",
+                            (json.dumps(merged, ensure_ascii=False), time.time(), mac))
+    finally:
+        _id_lock.release()
+
+
+@app.post("/api/devices/identify")
+def api_identify(request: Request):
+    require_key(request)
+    with db() as con:
+        targets = {r["mac"]: r["last_ip"] for r in con.execute("SELECT mac, last_ip FROM devices WHERE last_seen > ?", (time.time() - 900,))}
+    identify_devices(targets)
+    return {"ok": True}
 
 
 @app.get("/api/devices")
@@ -304,7 +347,7 @@ def scan_devices(background: bool = False) -> dict:
             if k is None:
                 con.execute("INSERT INTO devices(mac, hostname, vendor, last_ip, first_seen, last_seen) VALUES(?,?,?,?,?,?)",
                             (mac, d.get("hostname", ""), vend, d.get("ip", ""), now, now))
-                k = {"name": "", "category": "", "trusted": 0, "first_seen": now}
+                k = {"name": "", "category": "", "trusted": 0, "first_seen": now, "info": "", "info_ts": 0}
                 if not d.get("self") and d.get("ip") != CFG["router_host"]:
                     fresh.append({**d, "vendor": vend})
             else:
@@ -315,7 +358,7 @@ def scan_devices(background: bool = False) -> dict:
                 **d, "vendor": vend, "random_mac": netutil.is_random_mac(mac),
                 "name": k["name"] or ("EX20v Modem" if is_gw else ""), "category": k["category"] or ("Modem" if is_gw else ""),
                 "trusted": bool(k["trusted"]) or is_gw or d.get("self", False),
-                "first_seen": k["first_seen"], "online": True,
+                "first_seen": k["first_seen"], "online": True, "info": _info(k),
             })
         seen = set(found)
         if found:  # boş tarama = bilgisayar ağda değil; herkes "ayrıldı" sayılmasın
@@ -325,9 +368,13 @@ def scan_devices(background: bool = False) -> dict:
                 out.append({"mac": mac, "ip": k["last_ip"], "hostname": k["hostname"], "vendor": k["vendor"],
                             "random_mac": netutil.is_random_mac(mac), "name": k["name"], "category": k["category"],
                             "trusted": bool(k["trusted"]), "first_seen": k["first_seen"], "last_seen": k["last_seen"],
-                            "online": False, "self": False})
+                            "online": False, "self": False, "info": _info(k)})
     if fresh and WATCHER:
         threading.Thread(target=WATCHER.new_devices, args=(fresh,), daemon=True).start()
+    stale = {d["mac"]: d["ip"] for d in out if d["online"] and d.get("ip")
+             and now - ((known.get(d["mac"]) or {}).get("info_ts") or 0) > IDENTIFY_EVERY}
+    if stale:
+        threading.Thread(target=identify_devices, args=(stale,), daemon=True).start()
     out.sort(key=lambda d: (not d["online"], tuple(int(x) for x in (d.get("ip") or "999.0.0.0").split("."))))
     return {"devices": out, "router": bool(router_info), "router_error": router_err,
             "can_block": bool(router_info and router_info.get("can_block")), "scanned_at": now}
@@ -784,8 +831,37 @@ def _heal_start(job) -> bool:
     return True
 
 
-def _heal_job(step) -> dict:
-    out = doktor.heal(CFG["router_host"], _modem_ready(), step)
+def _apply(action: str) -> str:
+    """Modem dahil her onarım işlemi için tek uygulayıcı."""
+    if action != "modem_reboot":
+        return doktor.apply(action)
+    router.reboot(CFG)
+    CFG["last_auto_reboot"] = time.time()
+    save_cfg(CFG)
+    time.sleep(60)
+    for _ in range(24):
+        if watch.internet_up():
+            break
+        time.sleep(5)
+    return "Modem yeniden başlatıldı"
+
+
+def _reboot_allowed() -> bool:
+    return bool(CFG.get("autoreboot")) and _modem_ready() and time.time() - CFG.get("last_auto_reboot", 0) > 6 * 3600
+
+
+def _ask_ai(facts: dict, complaint: str) -> dict:
+    return doktor.parse_ai(ai.ask(ai.unseal(CFG["ai_key"]), doktor.AI_SYSTEM, doktor.ai_payload(facts, complaint)))
+
+
+def _heal_job(step, local: bool = False) -> dict:
+    allowed = set(doktor.AUTO)
+    if local:  # Windows izin penceresi ekranda onay ister
+        allowed |= {"dns_fast", "adapter_restart"}
+    if _reboot_allowed():
+        allowed.add("modem_reboot")
+    ask = (lambda f: _ask_ai(f, "Güvenli adımlardan sonra sorun sürüyor.")) if CFG.get("ai_key") else None
+    out = doktor.heal(CFG["router_host"], _modem_ready(), step, run=_apply, allowed=allowed, ask=ask)
     if out["applied"]:
         with db() as con:
             araclar.event(con, "", "onarim", f"{out['before']['title']} → {', '.join(a['text'] for a in out['applied'])} → {out['after']['title']}")
@@ -794,7 +870,8 @@ def _heal_job(step) -> dict:
 
 @app.get("/api/doctor")
 def api_doctor():
-    return {**HEAL, "actions": doktor.ACTIONS, "autoheal": bool(CFG.get("autoheal")), "modem_ready": _modem_ready()}
+    return {**HEAL, "actions": doktor.ACTIONS, "autoheal": bool(CFG.get("autoheal", True)), "autoreboot": bool(CFG.get("autoreboot")),
+            "ai": bool(CFG.get("ai_key")), "modem_ready": _modem_ready()}
 
 
 class DoctorRun(BaseModel):
@@ -804,7 +881,8 @@ class DoctorRun(BaseModel):
 @app.post("/api/doctor")
 def api_doctor_run(body: DoctorRun, request: Request):
     require_key(request)
-    _heal_start(_heal_job if body.heal else
+    local = _is_loopback(request)
+    _heal_start((lambda step: _heal_job(step, local)) if body.heal else
                 lambda step: {"kind": "diagnose", "after": doktor.diagnose(CFG["router_host"], _modem_ready(), step)})
     return {"ok": True}
 
@@ -843,6 +921,14 @@ def api_doctor_auto(body: Toggle, request: Request):
     return {"autoheal": body.enable}
 
 
+@app.post("/api/doctor/autoreboot")
+def api_doctor_autoreboot(body: Toggle, request: Request):
+    require_key(request)
+    CFG["autoreboot"] = body.enable
+    save_cfg(CFG)
+    return {"autoreboot": body.enable}
+
+
 class Complaint(BaseModel):
     text: str = ""
 
@@ -862,7 +948,7 @@ def api_doctor_ai(body: Complaint, request: Request):
 
 def on_outage(cause: str) -> None:
     """Nöbetçi kesinti görünce: ayar açıksa güvenli onarımı bir kez dener."""
-    if not CFG.get("autoheal"):
+    if not CFG.get("autoheal", True):
         return
     wanted = ("wifi_reconnect", "ip_renew") if cause == "modem" else ("dns_flush",)
 
@@ -876,6 +962,12 @@ def on_outage(cause: str) -> None:
                 done.append(doktor.apply(a))
             except (RuntimeError, OSError) as e:
                 done.append(f"{doktor.ACTIONS[a]['title']}: {e}")
+        if cause != "modem" and _reboot_allowed() and not watch.internet_up():
+            step(doktor.ACTIONS["modem_reboot"]["title"])
+            try:
+                done.append(_apply("modem_reboot"))
+            except Exception as e:  # noqa: BLE001
+                done.append(f"Modem yeniden başlatılamadı: {e}")
         with db() as con:
             where = "modem/Wi-Fi" if cause == "modem" else "internet hattı"
             araclar.event(con, "", "onarim", f"Kesinti ({where}): otomatik denendi: {', '.join(done) or 'gerek kalmadı'}")

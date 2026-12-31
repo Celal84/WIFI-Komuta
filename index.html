@@ -258,6 +258,27 @@ th:first-child,td:first-child{text-align:left;max-width:9.5rem;overflow:hidden;t
 #toast{position:fixed;left:50%;bottom:calc(var(--tab-h) + var(--sab) + 14px);transform:translate(-50%,16px);opacity:0;pointer-events:none;z-index:60;background:#22304f;border:1px solid rgba(148,163,184,.28);color:#fff;font-size:14.5px;font-weight:600;padding:11px 16px;border-radius:14px;width:max-content;max-width:min(92vw,420px);text-align:center;box-shadow:0 14px 34px rgba(0,0,0,.55);transition:opacity .22s,transform .22s}
 #toast.show{opacity:1;transform:translate(-50%,0)}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.fold summary{cursor:pointer;color:var(--sub);font-weight:600;font-size:14px;padding:6px 6px;list-style:none;display:flex;justify-content:space-between}
+.fold summary::-webkit-details-marker{display:none}
+.fold summary::after{content:"+";font-size:18px;line-height:1}
+.fold[open] summary::after{content:"−"}
+.fold[open] summary{margin-bottom:8px}
+/* sade, kurumsal görünüm */
+:root{--r:12px;--bg:#0b0f17;--card:#131925;--card-2:#1d2534}
+body::before{display:none}
+.card,.tile{background:var(--card)}
+.tile{border-radius:12px}
+.btn{border-radius:10px;min-height:46px;font-size:15px}
+.btn.sm{border-radius:8px}
+.btn.primary{background:#2563eb;box-shadow:none}
+.bi{width:34px;height:34px;border-radius:9px;background:rgba(148,163,184,.1)}
+.bi.violet{background:rgba(148,163,184,.1);color:var(--accent-l)}
+#title{font-size:24px;font-weight:700}
+#title.small{font-size:21px}
+.h2{font-size:19px;font-weight:700}
+.sec{text-transform:none;letter-spacing:0;font-size:13px}
+.count,.tile .v,.ring-c b{font-weight:700}
+.kv{border-radius:10px}
 </style>
 </head>
 <body>
@@ -353,7 +374,7 @@ th:first-child,td:first-child{text-align:left;max-width:9.5rem;overflow:hidden;t
    EX20v Ağ Kontrol Merkezi — tek dosya PWA (derleme yok, harici çerçeve yok)
    Sürüm 4 yerde birlikte güncellenir: VERSION dosyası, bu dosya, agent/server.py, sw.js
    ===================================================================== */
-const VERSION = '1.9.1';
+const VERSION = '1.10.0';
 const APP = 'EX20v Ağ Kontrol Merkezi';
 const GATEWAY = '192.168.1.1';
 const CF = 'https://speed.cloudflare.com';
@@ -627,7 +648,7 @@ async function api(path, opts = {}) {
 
 /* ------------------------------------------------------------- gezinme */
 const TABS = [['ozet', 'Özet', 'house'], ['test', 'Hız Testi', 'gauge', 'Test'], ['cihazlar', 'Cihazlar', 'smartphone'], ['modem', 'Modem', 'router'], ['ayarlar', 'Ayarlar', 'settings']];
-const PAGES = { optimize: 'Ağ Doktoru', kanal: 'Wi-Fi Kanal Analizi', baglan: 'Bilgisayara Bağlan', nobet: 'Ağ Nöbetçisi', kimin: 'Bu Kimin?', hizlan: 'Hızlandırma Planı', onarim: 'Teşhis ve Onarım', servisler: 'Yerel Servisler', gunluk: 'Cihaz Günlüğü', karne: 'İnternet Karnesi', bildirim: 'Telefona Bildirim' };
+const PAGES = { araclar: 'Araçlar', optimize: 'Ağ Doktoru', kanal: 'Wi-Fi Kanal Analizi', baglan: 'Bilgisayara Bağlan', nobet: 'Ağ Nöbetçisi', kimin: 'Bu Kimin?', hizlan: 'Hızlandırma Planı', onarim: 'Teşhis ve Onarım', servisler: 'Yerel Servisler', gunluk: 'Cihaz Günlüğü', karne: 'İnternet Karnesi', bildirim: 'Telefona Bildirim' };
 function go(tab) {
   closeSheet(); S.tab = tab;
   if (S.page) { S.page = null; if (history.state && history.state.page) history.replaceState(null, ''); }
@@ -736,7 +757,7 @@ function vOzet() {
         <button class="btn ghost block" onclick="startFromHome()">${ic('refresh-cw')} Yeniden Kontrol Et</button></div>`
       : `<button class="btn primary block" onclick="startFromHome()">${ic('play')} Ağımı Kontrol Et</button>`}
   </section>
-  ${S.agent && S.agent.info.watch ? `<section class="card flush">${rowBtn('openDoctor(true)', 'stethoscope', 'violet', 'Sorun Nerede?', 'Tek dokunuşla teşhis ve onarım')}</section>` : ''}
+  ${S.agent && S.agent.info.watch ? `<section class="card flush">${rowBtn("openPage('onarim');runDoctor(true)", 'wand-sparkles', 'violet', 'Sorunları Bul ve Düzelt', 'Otomatik onarım ve yapay zekâ')}</section>` : ''}
   ${offlineCard()}
   ${watchCard()}
   ${m ? metricTiles(m) : ''}
@@ -749,12 +770,19 @@ function vOzet() {
 }
 function shortcuts() {
   const i = S.agent.info, D = S.devices, on = D ? D.devices.filter(d => d.online).length : 0, un = unknownCount();
-  return `<div class="sec">Hızlı Erişim</div><section class="card flush">
-    ${!i.key_required ? rowBtn("openPage('baglan')", 'qr-code', 'violet', "iPhone'da Kullan", 'QR kodu okutup telefondan yönetin') : ''}
-    ${rowBtn("openPage('hizlan')", 'zap', 'ok', 'Hızlandırma Planı', 'Ağı ölçer, yapılacak işleri sıralar')}
-    ${rowBtn("go('cihazlar')", 'smartphone', un ? 'bad' : '', 'Bağlı Cihazlar', D ? `${on} cihaz çevrimiçi${un ? ` · ${un} bilinmeyen` : ''}` : 'Ağdaki cihazları listele')}
-    ${rowBtn("go('modem')", 'router', i.router_configured ? 'ok' : 'warn', 'Modem', i.router_configured ? 'Wi-Fi, misafir ağı, yeniden başlatma' : 'Kontrol için modem parolasını girin')}
+  return `<section class="card flush">
+    ${rowBtn("go('cihazlar')", 'smartphone', un ? 'bad' : '', 'Cihazlar', D ? `${on} çevrimiçi${un ? ` · ${un} bilinmeyen` : ''}` : 'Ağdaki cihazları listele')}
+    ${i.router_configured ? '' : rowBtn("go('modem')", 'router', 'warn', 'Modeme Bağlanın', 'Modem parolasını bir kez girin')}
+    ${rowBtn("openPage('araclar')", 'sliders-horizontal', '', 'Araçlar', 'Kanal analizi, hızlandırma, günlük, karne')}
+  </section>`;
+}
+function pAraclar() {
+  if (!S.agent) return connectEmpty('sliders-horizontal', 'Bilgisayarla eşleştirin', 'Araçlar evdeki bilgisayarda çalışır.');
+  const i = S.agent.info;
+  return `<section class="card flush">
+    ${rowBtn("openPage('hizlan')", 'zap', '', 'Hızlandırma Planı', 'Ağı ölçer, yapılacak işleri sıralar')}
     ${i.wifi_supported ? rowBtn("openPage('kanal')", 'radio-tower', '', 'Wi-Fi Kanal Analizi', 'En boş kanalı bulun') : ''}
+    ${!i.key_required ? rowBtn("openPage('baglan')", 'qr-code', '', "iPhone'da Kullan", 'QR kodu okutup telefondan yönetin') : ''}
     ${i.watch ? toolRows() : ''}
   </section>`;
 }
@@ -1137,11 +1165,14 @@ const findDev = mac => S.devices && S.devices.devices.find(d => d.mac === mac);
 const okMac = m => /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/.test(m);
 const bandName = t => ({ host_2g: 'Wi-Fi 2.4 GHz', host_5g: 'Wi-Fi 5 GHz', guest_2g: 'Misafir ağı 2.4 GHz', guest_5g: 'Misafir ağı 5 GHz', wired: 'Kablolu' }[t] || '');
 const bandShort = t => ({ host_2g: '2.4 GHz', host_5g: '5 GHz', guest_2g: 'Misafir 2.4', guest_5g: 'Misafir 5', wired: 'Kablolu' }[t] || '');
-const devTitle = d => d.name || d.hostname || (d.vendor && !d.random_mac ? d.vendor : '') || 'Bilinmeyen cihaz';
+const devBrand = d => (d.info && d.info.brand) || (d.random_mac ? '' : d.vendor) || '';
+const devModel = d => [devBrand(d), d.info && d.info.model].filter(Boolean).join(' ').replace(/^(\S+) \1\b/i, '$1');
+const devType = d => d.category || (d.info && d.info.type) || '';
+const devTitle = d => d.name || (d.info && d.info.name) || d.hostname || devModel(d) || devType(d) || 'Bilinmeyen cihaz';
 function devIcon(d) {
-  if (d.category && CATEGORIES[d.category]) return CATEGORIES[d.category];
+  if (CATEGORIES[devType(d)] && d.ip !== GATEWAY) return CATEGORIES[devType(d)];
   if (d.category) return d.category.startsWith('Modem') ? 'router' : 'square';
-  const s = `${d.name} ${d.hostname} ${d.vendor}`.toLowerCase();
+  const s = `${d.name} ${d.hostname} ${d.vendor} ${devModel(d)}`.toLowerCase();
   if (d.ip === GATEWAY) return 'router';
   if (/iphone|android|galaxy|redmi|xiaomi|huawei|oppo|pixel|phone/.test(s)) return 'smartphone';
   if (/ipad|tablet|\btab\b/.test(s)) return 'tablet';
@@ -1175,7 +1206,7 @@ function vCihazlar() {
   </section>
   <div class="seg">${seg('all', 'Tümü', all.length)}${seg('unknown', 'Bilinmeyen', un.length)}${seg('offline', 'Çevrimdışı', off.length)}</div>
   ${list.length ? `<section class="card flush">${list.map(d => !okMac(d.mac) ? '' : rowBtn(`openDevice('${d.mac}')`, devIcon(d), isUnknown(d) ? 'bad' : d.online ? '' : 'mute',
-    esc(devTitle(d)), esc([d.ip, bandShort(d.type) || (d.random_mac ? 'Özel MAC' : d.vendor)].filter(Boolean).join(' · ')), devBadge(d))).join('')}</section>` : '<p class="hint center">Bu listede cihaz yok.</p>'}`;
+    esc(devTitle(d)), esc([devModel(d) || devType(d), bandShort(d.type), d.ip].filter(Boolean).join(' · ')), devBadge(d))).join('')}</section>` : '<p class="hint center">Bu listede cihaz yok.</p>'}`;
 }
 async function loadDevices() {
   if (S.devicesLoading) return;
@@ -1184,6 +1215,11 @@ async function loadDevices() {
   catch (e) { S.devicesError = e.message; }
   finally { S.devicesLoading = false; render(); }
 }
+async function identifyDevices(mac) {
+  toast('Cihazlar tanınıyor…', 8000);
+  try { await guarded('/api/devices/identify', { method: 'POST' }); await loadDevices(); toast('Bilgiler güncellendi'); if (mac) openDevice(mac); }
+  catch (e) { fail(e, 'Tanınamadı'); }
+}
 function tog(el) { el.setAttribute('aria-checked', el.getAttribute('aria-checked') !== 'true'); }
 function openDevice(mac) {
   const d = findDev(mac); if (!d) return; const MAC = mac.toUpperCase();
@@ -1191,7 +1227,7 @@ function openDevice(mac) {
     <div class="chips">${devChips(d)}</div>
     <div class="kv mt"><div><span>IP adresi</span><b class="mono">${esc(d.ip || '—')}</b></div>
       <div><span>MAC adresi</span><button class="linkish mono" data-copy="${MAC}" data-label="MAC adresi kopyalandı">${MAC} ${ic('copy')}</button></div>
-      <div><span>Üretici</span><b>${esc(d.vendor || 'Bilinmiyor')}</b></div>
+      ${[['Cihaz türü', devType(d)], ['Marka', devBrand(d)], ['Model', d.info && d.info.model], ['İşletim sistemi', d.info && d.info.os], ['Ağdaki adı', d.hostname || (d.info && d.info.name)], ['Web sayfası', d.info && d.info.title], ['Açık servisler', d.info && (d.info.services || []).join(', ')]].filter(x => x[1]).map(([k, v]) => `<div><span>${k}</span><b>${esc(v)}</b></div>`).join('') || '<div><span>Marka / model</span><b>Cihaz duyurmuyor</b></div>'}
       ${bandName(d.type) ? `<div><span>Bağlantı</span><b>${bandName(d.type)}${d.signal ? ` · sinyal ${esc(d.signal)}` : ''}</b></div>` : ''}
       <div><span>İlk görülme</span><b>${d.first_seen ? when(d.first_seen * 1000) : '—'}</b></div></div>
     ${d.random_mac ? `<p class="note violet mt">${ic('info')}<span>Bu cihaz gizlilik için rastgele (özel) MAC kullanıyor. Telefonlarda normaldir; üretici bu yüzden görünmez.</span></p>` : ''}
@@ -1199,6 +1235,7 @@ function openDevice(mac) {
     <label class="field mt"><span>Tür</span><select id="ed-cat"><option value="">Seçilmedi</option>${Object.keys(CATEGORIES).map(c => `<option ${c === d.category ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
     <div class="flex between mt"><div><div class="h3">Güvenilir cihaz</div><p class="hint">Tanıdığınız cihazları işaretleyin</p></div><button class="sw" id="ed-trust" role="switch" aria-label="Güvenilir cihaz" aria-checked="${!!d.trusted}" onclick="tog(this)"></button></div>
     <div class="stack mt"><button class="btn primary block" onclick="saveDevice('${mac}')">${ic('save')} Kaydet</button>
+      ${d.online && S.agent.info.watch ? `<button class="btn ghost block" onclick="identifyDevices('${mac}')">${ic('scan-search')} Yeniden Tanı</button>` : ''}
       ${!d.self && d.ip !== GATEWAY ? `<button class="btn danger block" onclick="blockDevice('${mac}')">${ic('ban')} Bu Cihazı Engelle</button>` : ''}
       ${!d.online && S.agent.info.watch ? `<button class="btn primary block" onclick="wakeDevice('${mac}')">${ic('power')} Ağdan Uyandır</button>` : ''}
       ${!d.online ? `<button class="btn ghost block" onclick="forgetDevice('${mac}')">${ic('trash-2')} Listeden Kaldır</button>` : ''}</div>`);
@@ -1796,7 +1833,7 @@ async function loadDoctor() {
 }
 async function runDoctor(heal) {
   S.aiDoc = null;
-  try { await guarded('/api/doctor', { method: 'POST', body: JSON.stringify({ heal }) }); await loadDoctor(); }
+  try { S.doc && (S.doc.result = null); await guarded('/api/doctor', { method: 'POST', body: JSON.stringify({ heal }) }); await loadDoctor(); }
   catch (e) { fail(e, 'Başlatılamadı'); }
 }
 function openDoctor(run) { openPage('onarim'); if (run && S.agent) runDoctor(false); }
@@ -1813,6 +1850,11 @@ async function setAutoHeal(on) {
   try { const r = await guarded('/api/doctor/auto', { method: 'POST', body: JSON.stringify({ enable: on }) }); S.doc.autoheal = r.autoheal; render(); }
   catch (e) { fail(e); }
 }
+async function setAutoReboot(on) {
+  if (on && !await ask({ title: 'Modemi kendisi yeniden başlatsın mı?', text: 'İnternet kesilir ve diğer adımlar işe yaramazsa modem yeniden başlatılır (en çok 6 saatte bir). Herkesin bağlantısı 2 dakika kesilir.', ok: 'Aç' })) return;
+  try { const r = await guarded('/api/doctor/autoreboot', { method: 'POST', body: JSON.stringify({ enable: on }) }); S.doc.autoreboot = r.autoreboot; render(); }
+  catch (e) { fail(e); }
+}
 async function askDoctor() {
   S.complaint = ($('#complaint') || {}).value || '';
   S.aiBusy = true; render();
@@ -1820,6 +1862,7 @@ async function askDoctor() {
   catch (e) { fail(e, 'Yapay zekâya sorulamadı'); }
   S.aiBusy = false; if (S.page === 'onarim') render();
 }
+const fold = (title, body) => `<details class="fold"><summary>${title}</summary>${body}</details>`;
 const fixRow = id => { const a = S.doc.actions[id]; return rowBtn(`fixAction('${id}')`, 'wrench', a.admin ? 'warn' : 'ok', a.title, a.desc); };
 function pOnarim() {
   if (S.checking) return skeleton(3);
@@ -1827,25 +1870,29 @@ function pOnarim() {
   const D = S.doc;
   if (!D) return S.docError ? `<p class="note warn">${ic('triangle-alert')}<span>${esc(S.docError)}</span></p>` : skeleton(3);
   const R = D.result, d = R && R.after;
-  const run = `<section class="card"><div class="h3">İnternette bir sorun mu var?</div><p class="sub" style="margin-top:2px">Wi-Fi, modem, internet, DNS ve web sırayla denenir.</p>
+  const run = `<section class="card"><div class="h3">İnternette bir sorun mu var?</div><p class="sub" style="margin-top:2px">Sorun bulunur ve kendiliğinden düzeltilir${D.ai ? '; gerekirse yapay zekâ devreye girer' : ''}.</p>
     ${D.running ? `<button class="btn primary block mt" disabled>${ic('loader-circle', 'spin')} ${esc(D.step)}…</button>`
-      : `<div class="stack mt"><button class="btn primary block" onclick="runDoctor(false)">${ic('stethoscope')} Sorun Nerede?</button>
-         <button class="btn ghost block" onclick="runDoctor(true)">${ic('wand-sparkles')} Otomatik Onar</button></div>`}
+      : `<div class="stack mt"><button class="btn primary block" onclick="runDoctor(true)">${ic('wand-sparkles')} Bul ve Düzelt</button>
+         <button class="linkish" style="justify-content:center" onclick="runDoctor(false)">Yalnızca kontrol et</button></div>`}
+    ${D.ai ? '' : `<p class="hint mt-s">Yapay zekâ desteği için Ayarlar'dan API anahtarı girin.</p>`}
     ${D.error ? `<p class="note warn mt">${ic('triangle-alert')}<span>${esc(D.error)}</span></p>` : ''}</section>`;
   const verdict = d && !D.running ? `<section class="card"><div class="flex" style="align-items:flex-start"><span class="bi ${LV[d.level][0]}">${ic(LV[d.level][1])}</span>
       <div class="grow"><div class="h3">${esc(d.title)}</div><p class="sub" style="margin-top:3px">${esc(d.text)}</p></div></div>
-      ${R.kind === 'heal' ? `<div class="kv mt">${R.applied.length ? R.applied.map(a => `<div><span>${ic(a.ok ? 'check' : 'x')} ${esc(a.text)}</span></div>`).join('') : '<div><span>Uygulanacak güvenli bir işlem gerekmedi.</span></div>'}</div>` : ''}</section>
-    <section class="card flush">${d.steps.map(x => `<div class="row"><span class="bi ${LV[x.state][0]}">${ic(LV[x.state][1])}</span><span class="grow"><span class="t">${esc(x.title)}</span><span class="s wrapx">${esc(x.value)}</span></span></div>`).join('')}</section>
-    ${d.fixes.length ? `<div class="sec">Önerilen İşlemler</div><section class="card flush">${d.fixes.map(fixRow).join('')}</section>` : ''}` : '';
+      ${R.kind === 'heal' && R.applied.length ? `<div class="kv mt">${R.applied.map(a => `<div><span>${ic(a.ok ? 'check' : 'x')} ${esc(a.text)}</span></div>`).join('')}</div>` : ''}
+      ${R.advice ? `<p class="mt" style="white-space:pre-line">${esc(R.advice)}</p>` : ''}</section>
+    ${d.level !== 'ok' && d.fixes.length ? `<div class="sec">Önerilen İşlemler</div><section class="card flush">${d.fixes.map(fixRow).join('')}</section>` : ''}
+    ${fold('Ölçüm ayrıntıları', `<section class="card flush">${d.steps.map(x => `<div class="row"><span class="bi ${LV[x.state][0]}">${ic(LV[x.state][1])}</span><span class="grow"><span class="t">${esc(x.title)}</span><span class="s wrapx">${esc(x.value)}</span></span></div>`).join('')}</section>`)}` : '';
   const A = S.aiDoc;
-  const aiBox = `<div class="sec">Yapay Zekâ Doktoru</div><section class="card">
-    <label class="field"><span>Şikâyetinizi yazın</span><input id="complaint" maxlength="500" placeholder="ör. Akşamları oyun takılıyor" oninput="S.complaint=this.value" value="${esc(S.complaint || '')}"></label>
-    <button class="btn primary block mt" onclick="askDoctor()" ${S.aiBusy ? 'disabled' : ''}>${ic(S.aiBusy ? 'loader-circle' : 'sparkles', S.aiBusy ? 'spin' : '')} ${S.aiBusy ? 'Ölçülüyor ve soruluyor…' : 'Ölç ve Sor'}</button>
-    ${A ? `<p class="mt" style="white-space:pre-line">${esc(A.text)}</p>` : '<p class="hint mt-s">API anahtarınız gerekir. Yalnızca ölçüm sayıları ve yazdığınız şikâyet gönderilir.</p>'}</section>
+  const aiBox = `<section class="card">
+    <label class="field"><span>Sorunu anlatın (yapay zekâ)</span><input id="complaint" maxlength="500" placeholder="ör. Akşamları oyun takılıyor" oninput="S.complaint=this.value" value="${esc(S.complaint || '')}"></label>
+    <button class="btn ghost block mt" onclick="askDoctor()" ${S.aiBusy ? 'disabled' : ''}>${ic(S.aiBusy ? 'loader-circle' : 'sparkles', S.aiBusy ? 'spin' : '')} ${S.aiBusy ? 'Ölçülüyor ve soruluyor…' : 'Ölç ve Sor'}</button>
+    ${A ? `<p class="mt" style="white-space:pre-line">${esc(A.text)}</p>` : '<p class="hint mt-s">Yalnızca ölçüm sayıları ve yazdığınız şikâyet gönderilir.</p>'}</section>
     ${A && A.actions.length ? `<section class="card flush">${A.actions.map(fixRow).join('')}</section>` : ''}`;
-  return `${run}${verdict}${aiBox}
-    <div class="sec">Kendiliğinden</div><section class="card flush"><div class="row"><span class="bi">${ic('heart-pulse')}</span><span class="grow"><span class="t wrapx">Kesintide kendisi onarsın</span><span class="s wrapx">Nöbetçi kesinti görünce güvenli adımları bir kez dener ve günlüğe yazar</span></span><button class="sw" role="switch" aria-label="Kesintide otomatik onarım" aria-checked="${D.autoheal}" onclick="setAutoHeal(${!D.autoheal})"></button></div></section>
-    <div class="sec">Elle İşlemler</div><section class="card flush">${Object.keys(D.actions).filter(k => (k !== 'modem_reboot' || D.modem_ready) && (!D.actions[k].admin || isPcScreen())).map(fixRow).join('')}</section>`;
+  const auto = (title, sub, on, fn) => `<div class="row"><span class="grow"><span class="t wrapx">${title}</span><span class="s wrapx">${sub}</span></span><button class="sw" role="switch" aria-label="${title}" aria-checked="${on}" onclick="${fn}(${!on})"></button></div>`;
+  return `${run}${verdict}${D.ai ? aiBox : ''}
+    <div class="sec">Kendiliğinden</div><section class="card flush">${auto('Kesintide kendisi onarsın', 'Güvenli adımları dener ve günlüğe yazar', D.autoheal, 'setAutoHeal')}
+      ${D.modem_ready ? auto('Gerekirse modemi yeniden başlatsın', 'Yalnızca internet kesikken, en çok 6 saatte bir', D.autoreboot, 'setAutoReboot') : ''}</section>
+    ${fold('Elle işlemler', `<section class="card flush">${Object.keys(D.actions).filter(k => (k !== 'modem_reboot' || D.modem_ready) && (!D.actions[k].admin || isPcScreen())).map(fixRow).join('')}</section>`)}`;
 }
 
 /* ------------------------------------------------------------- yerel servisler, günlük */
@@ -1988,6 +2035,7 @@ const VIEWS = {
   nobet: { html: pNobet, after: watchAfter }, kimin: { html: pKimin, after() { if (S.agent && !S.devices && !S.devicesLoading && !S.devicesError) loadDevices(); } },
   kanal: { html: pKanal, after: afterKanal }, baglan: { html: pBaglan, after: afterBaglan },
   optimize: { html: pOptimize, after: afterOptimize },
+  araclar: { html: pAraclar },
   onarim: { html: pOnarim, after() { if (S.agent && !S.doc && !S.docError) loadDoctor(); } },
   servisler: { html: pServisler, after() { if (S.agent && !S.svc && !S.svcBusy && !S.svcError) loadServices(); } },
   gunluk: { html: pGunluk, after() { if (S.agent && !S.events) loadEvents(); } },

@@ -85,3 +85,8 @@ Birim testleri (sahte modem yanıtlarıyla), gerçek modemde tek denemeli giriş
 
 ## v1.9.0 (31.12.2026): Aşama 2, modem verisi
 - Giriş gerçek modemde çalıştı (tani.json: LAN_HOST_ENTRY, LAN_WLAN, IGD_DEV_INFO var; DEV2_* yok). `agent/modemveri.py`: cihazlar, yayınlar, sürüm, WAN, DSL; Wi-Fi aç/kapat, yeniden başlatma. Wi-Fi parolası hiç istenmez.
+
+## v1.10.0 (31.12.2026)
+- `agent/kesif.py`: mDNS, SSDP, NetBIOS, açık kapı ve web başlığından cihaz adı/marka/model/tür.
+- Onarım: güvenli adımlar, sorun sürerse yapay zekâ seçimi; modem yeniden başlatma ayrı izinli.
+- Arayüz sadeleşti: Araçlar sayfası, katlanan ayrıntılar.

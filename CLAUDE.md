@@ -72,3 +72,4 @@ Nasıl: Ayrıca söylenmesini bekleme, izin sorma, adımlar arasında bekleme ya
 - Yayın: `main`'e gelen değişiklik `.github/workflows/pages.yml` ile GitHub Pages'e çıkar.
 - Test: `python -m unittest discover -s agent/tests`; arayüz için Playwright ile iPhone boyutunda ekran kontrolü.
 - Teşhis/onarım (`doktor.py`): yalnız `ACTIONS` listesi çalışır; `AUTO` dışındakiler kullanıcı onayı ister, `admin` olanlar yalnız loopback (UAC). Yapay zekâ da yalnız bu listeden seçer. Araçlar (`araclar.py`): cihaz günlüğü, WoL, servis yoklama (yalnız ev alt ağı), hız kaydı, dış bildirim; `tg_token` ve `webhook` `sealed` altında, hiçbir yanıtta dönmez.
+- Cihaz tanıma (`kesif.py`): mDNS, SSDP, NetBIOS, kapı/başlık; ağdan gelen metin güvenilmez, yalnız cihazın kendi adresine bağlanılır. Sonuç `devices.info`.
