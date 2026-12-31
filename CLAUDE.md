@@ -71,3 +71,4 @@ Nasıl: Ayrıca söylenmesini bekleme, izin sorma, adımlar arasında bekleme ya
 - Sürüm 4 yerde birlikte güncellenir: `VERSION`, `index.html`, `agent/server.py`, `sw.js`. Tag adı: `EX20v_Ag_Kontrol_Merkezi_vX.Y.Z`.
 - Yayın: `main`'e gelen değişiklik `.github/workflows/pages.yml` ile GitHub Pages'e çıkar.
 - Test: `python -m unittest discover -s agent/tests`; arayüz için Playwright ile iPhone boyutunda ekran kontrolü.
+- Teşhis/onarım (`doktor.py`): yalnız `ACTIONS` listesi çalışır; `AUTO` dışındakiler kullanıcı onayı ister, `admin` olanlar yalnız loopback (UAC). Yapay zekâ da yalnız bu listeden seçer. Araçlar (`araclar.py`): cihaz günlüğü, WoL, servis yoklama (yalnız ev alt ağı), hız kaydı, dış bildirim; `tg_token` ve `webhook` `sealed` altında, hiçbir yanıtta dönmez.

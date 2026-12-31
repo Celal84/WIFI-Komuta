@@ -49,7 +49,9 @@ def internet_up() -> bool:
 class Watcher:
     def __init__(self, connect: Callable[[], sqlite3.Connection], modem_up: Callable[[], bool],
                  scan: Callable[[], None], net_up: Callable[[], bool] = internet_up,
-                 notify: Callable[[str, str], None] = lambda t, b: None, clock: Callable[[], float] = time.time):
+                 notify: Callable[[str, str], None] = lambda t, b: None, clock: Callable[[], float] = time.time,
+                 on_outage: Callable[[str], None] = lambda cause: None):
+        self.on_outage = on_outage
         self.connect, self.modem_up, self.scan = connect, modem_up, scan
         self.net_up, self.notify, self.clock = net_up, notify, clock
         self.state = "bekliyor"  # bekliyor | var | supheli | kesik
@@ -97,6 +99,7 @@ class Watcher:
             with self._db() as con:
                 self.outage = con.execute("INSERT INTO outages(start, cause) VALUES(?,?)", (self.first_fail, cause)).lastrowid
             self.state = "kesik"
+            threading.Thread(target=self.on_outage, args=(cause,), daemon=True).start()
         return RETRY
 
     def _new_session(self, now: float) -> None:

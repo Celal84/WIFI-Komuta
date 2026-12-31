@@ -71,3 +71,8 @@ Birim testleri (sahte modem yanıtlarıyla), gerçek modemde tek denemeli giriş
 ## Kullanıcıya sorular
 1. Modem sayfasına (192.168.1.1) tarayıcıdan hangi kullanıcı adıyla girebiliyor?
 2. Modem sayfası açıkken programın o oturumu kapatıp bağlanması sorun olur mu?
+
+## v1.8.0: teşhis, otomatik onarım ve yeni araçlar (31.12.2026)
+- Yapıldı: Sorun Nerede? / Otomatik Onar (`agent/doktor.py`), yapay zekâ doktoru, kesintide onarım; bufferbloat notu, kanal çakışma haritası, yerel servisler, cihaz günlüğü, ağdan uyandırma, saatli hız kaydı ve sağlayıcı raporu, Telegram/webhook (`agent/araclar.py`).
+- Denenmedi: gerçek onarım işlemleri (Wi-Fi yeniden bağlama, IP yenileme, yönetici işlemleri), gerçek Telegram hesabı, gerçek yapay zekâ isteği, ağdan uyandırma, iPhone.
+- Yok: mDNS keşfi (yalnız kapı yoklaması). Modem içi komutlar hâlâ tek seferlik parola kaydını bekliyor (tani.json yok).

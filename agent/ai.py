@@ -116,10 +116,13 @@ def payload(run: dict) -> str:
 
 
 def comment(key: str, run: dict) -> str:
-    text = payload(run)
+    return ask(key, SYSTEM, payload(run))
+
+
+def ask(key: str, system: str, text: str) -> str:
     if provider(key) == "claude":
         r = _claude_call(lambda: _claude(key).beta.messages.create(
-            model=CLAUDE_MODEL, max_tokens=16000, system=SYSTEM, output_config={"effort": "medium"},
+            model=CLAUDE_MODEL, max_tokens=16000, system=system, output_config={"effort": "medium"},
             betas=["server-side-fallback-2026-07-01"], fallbacks="default",
             messages=[{"role": "user", "content": text}]))
         if r.stop_reason == "refusal":
@@ -127,7 +130,7 @@ def comment(key: str, run: dict) -> str:
         out = "".join(b.text for b in r.content if b.type == "text")
     else:
         r = _gemini(f"/{GEMINI_MODEL}:generateContent", key, {
-            "systemInstruction": {"parts": [{"text": SYSTEM}]}, "contents": [{"role": "user", "parts": [{"text": text}]}]})
+            "systemInstruction": {"parts": [{"text": system}]}, "contents": [{"role": "user", "parts": [{"text": text}]}]})
         parts = ((r.get("candidates") or [{}])[0].get("content") or {}).get("parts") or []
         out = "".join(p.get("text", "") for p in parts if not p.get("thought"))
     if not out.strip():
