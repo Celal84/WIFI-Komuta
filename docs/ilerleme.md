@@ -79,3 +79,6 @@ Birim testleri (sahte modem yanıtlarıyla), gerçek modemde tek denemeli giriş
 
 ## v1.8.1 (31.12.2026)
 - Gerçek modemde giriş kabul edildi, belirteç sayfadan okunamadı. Sayfa isteği tarayıcıya benzetildi, yeniden deneme ve güvenli iz (`giris_izi.json`, değer yok) eklendi. Gerçek modemde doğrulanmadı; kullanıcının yeni denemesi bekleniyor.
+
+## v1.8.3 (31.12.2026)
+- Kök neden: TR EX20v girişten sonra belirteç (TokenID) vermiyor, ana sayfayı yalnız JSESSIONID çereziyle açıyor. Belirteç artık zorunlu değil; çıkış kendi isteğiyle yapılıyor. Sayfa kaydı kaldırıldı.
