@@ -76,3 +76,6 @@ Birim testleri (sahte modem yanıtlarıyla), gerçek modemde tek denemeli giriş
 - Yapıldı: Sorun Nerede? / Otomatik Onar (`agent/doktor.py`), yapay zekâ doktoru, kesintide onarım; bufferbloat notu, kanal çakışma haritası, yerel servisler, cihaz günlüğü, ağdan uyandırma, saatli hız kaydı ve sağlayıcı raporu, Telegram/webhook (`agent/araclar.py`).
 - Denenmedi: gerçek onarım işlemleri (Wi-Fi yeniden bağlama, IP yenileme, yönetici işlemleri), gerçek Telegram hesabı, gerçek yapay zekâ isteği, ağdan uyandırma, iPhone.
 - Yok: mDNS keşfi (yalnız kapı yoklaması). Modem içi komutlar hâlâ tek seferlik parola kaydını bekliyor (tani.json yok).
+
+## v1.8.1 (31.12.2026)
+- Gerçek modemde giriş kabul edildi, belirteç sayfadan okunamadı. Sayfa isteği tarayıcıya benzetildi, yeniden deneme ve güvenli iz (`giris_izi.json`, değer yok) eklendi. Gerçek modemde doğrulanmadı; kullanıcının yeni denemesi bekleniyor.
