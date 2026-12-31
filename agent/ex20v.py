@@ -28,9 +28,9 @@ class Refused(Exception):
 
 
 class TokenMissing(Exception):
-    def __init__(self, trace: dict | None = None, page: str = ""):
+    def __init__(self, trace: dict | None = None):
         super().__init__("token")
-        self.trace, self.page = trace or {}, page
+        self.trace = trace or {}
 
 
 # Modem, tarayıcıya benzemeyen istekte belirteçsiz sayfa verebiliyor
@@ -104,9 +104,10 @@ class EX20vClient(TPLinkMR200Client):
             # Tarayıcının sayfa yenilemesi gibi: Origin yok
             page = self.req.get(self.host + path, headers={**BROWSER, "origin": None})
             token = TOKEN.search(page.text)
-            if token:
+            # Bazı yazılımlar (TR EX20v) belirteç vermez: ana sayfa geldiyse oturum yalnız çerezle açıktır
+            if token or "$.loadMain" in page.text:
                 break
-        if not token:
+        if not token and "$.loadMain" not in page.text:
             # Sınama izi: yalnız durum kodları, uzunluklar ve çerez ADLARI; hiçbir değer yazılmaz
             ret = re.search(r"\$\.ret=(-?\d+)", info.text)
             raise TokenMissing({"login_http": r.status_code, "login_cookies": sorted(r.cookies.keys()),
@@ -114,16 +115,15 @@ class EX20vClient(TPLinkMR200Client):
                                 "info_ret": ret and int(ret.group(1)), "page_http": page.status_code, "page_len": len(page.text),
                                 "page_token_words": len(re.findall("token", page.text, re.I)),
                                 "page_is_login": "PCSubWin" in page.text,
-                                "page_vars": sorted(set(re.findall(r"\bvar (\w+)\s*=", page.text)))[:60]},
-                               self.scrub(page.text))
-        self.req.headers["TokenID"] = token.group(1)
+                                "page_vars": sorted(set(re.findall(r"\bvar (\w+)\s*=", page.text)))[:60]})
+        if token:
+            self.req.headers["TokenID"] = token.group(1)
 
-    def scrub(self, page: str) -> str:
-        """Girişten sonra gelen sayfa, incelenebilsin diye; parola, kullanıcı bilgisi ve uzun anahtar benzeri diziler silinir."""
-        for secret in (self.password, base64.b64encode(self.password.encode()).decode(), *self.req.cookies.values()):
-            if secret:
-                page = page.replace(secret, "***")
-        return re.sub(r"""(["'])[A-Za-z0-9+/=_-]{12,}(["'])""", r"\1***\2", page)[:40000]
+    def logout(self) -> None:
+        # Kütüphaneninki TokenID başlığı yoksa hata veriyor
+        self.req.post(f"{self.host}/cgi?8", data="[/cgi/logout#0,0,0,0,0,0#0,0,0,0,0,0]0,0\r\n")
+        self.req.headers.pop("TokenID", None)
+        self.req.cookies.clear()
 
     def diagnose(self) -> list:
         """Hangi nesneler okunuyor? Yalnızca hata kodu, kayıt sayısı ve alan ADLARI; değer yok."""

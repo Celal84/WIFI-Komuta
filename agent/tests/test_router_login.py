@@ -132,16 +132,21 @@ class LoginTest(unittest.TestCase):
 
 
     def test_token_missing_leaves_safe_trace(self):
-        with tempfile.TemporaryDirectory() as t, mock.patch.object(router, "DATA", Path(t)),                 mock.patch.object(Modem, "ret_token", 'var token = ""; var gizliDeger="ZZSECRET0123456789";'):
+        with tempfile.TemporaryDirectory() as t, mock.patch.object(router, "DATA", Path(t)),                 mock.patch.object(Modem, "ret_token", 'var token = ""; var gizliDeger="ZZSECRET";'):
             with self.assertRaises(router.RouterError):
                 router._connect(self.cfg)
             trace = (Path(t) / "giris_izi.json").read_text(encoding="utf-8")
-            page = (Path(t) / "giris_sayfasi.txt").read_text(encoding="utf-8")
-        self.assertIn("gizliDeger", page)
-        self.assertNotIn(Modem.password, page)
         self.assertIn("gizliDeger", trace)
         for secret in (Modem.password, "ZZSECRET"):
-            self.assertNotIn(secret, trace + page)
+            self.assertNotIn(secret, trace)
+        self.assertEqual(Modem.logins, 1)
+
+    def test_main_page_without_token(self):
+        with tempfile.TemporaryDirectory() as t, mock.patch.object(router, "DATA", Path(t)), \
+                mock.patch.object(Modem, "ret_token", '<script>$.loadMain("status.htm");</script>'):
+            info = router.connect(self.cfg)
+        self.assertTrue(info["readable"])
+        self.assertFalse(Modem.logged)  # belirteçsiz oturum da kapatılır
         self.assertEqual(Modem.logins, 1)
 
     def test_single_quoted_token(self):
