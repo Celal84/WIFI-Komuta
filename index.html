@@ -353,7 +353,7 @@ th:first-child,td:first-child{text-align:left;max-width:9.5rem;overflow:hidden;t
    EX20v Ağ Kontrol Merkezi — tek dosya PWA (derleme yok, harici çerçeve yok)
    Sürüm 4 yerde birlikte güncellenir: VERSION dosyası, bu dosya, agent/server.py, sw.js
    ===================================================================== */
-const VERSION = '1.7.0';
+const VERSION = '1.8.0';
 const APP = 'EX20v Ağ Kontrol Merkezi';
 const GATEWAY = '192.168.1.1';
 const CF = 'https://speed.cloudflare.com';
@@ -627,13 +627,13 @@ async function api(path, opts = {}) {
 
 /* ------------------------------------------------------------- gezinme */
 const TABS = [['ozet', 'Özet', 'house'], ['test', 'Hız Testi', 'gauge', 'Test'], ['cihazlar', 'Cihazlar', 'smartphone'], ['modem', 'Modem', 'router'], ['ayarlar', 'Ayarlar', 'settings']];
-const PAGES = { optimize: 'Ağ Doktoru', kanal: 'Wi-Fi Kanal Analizi', baglan: 'Bilgisayara Bağlan', nobet: 'Ağ Nöbetçisi', kimin: 'Bu Kimin?', hizlan: 'Hızlandırma Planı' };
+const PAGES = { optimize: 'Ağ Doktoru', kanal: 'Wi-Fi Kanal Analizi', baglan: 'Bilgisayara Bağlan', nobet: 'Ağ Nöbetçisi', kimin: 'Bu Kimin?', hizlan: 'Hızlandırma Planı', onarim: 'Teşhis ve Onarım', servisler: 'Yerel Servisler', gunluk: 'Cihaz Günlüğü', karne: 'İnternet Karnesi', bildirim: 'Telefona Bildirim' };
 function go(tab) {
   closeSheet(); S.tab = tab;
   if (S.page) { S.page = null; if (history.state && history.state.page) history.replaceState(null, ''); }
   render(true);
 }
-function openPage(p) { closeSheet(); if (S.page === p) return; S.page = p; history.pushState({ page: p }, ''); render(true); }
+function openPage(p) { closeSheet(); if (S.page === p) return; if (p === 'gunluk') S.events = null; if (p === 'karne') S.log = null; if (p === 'onarim') { S.doc = null; S.docError = null; } S.page = p; history.pushState({ page: p }, ''); render(true); }
 function back() { if (history.state && history.state.page) history.back(); else { S.page = null; render(true); } }
 window.addEventListener('popstate', e => { closeSheet(); S.page = (e.state && e.state.page) || null; render(true); });
 window.addEventListener('scroll', () => $('#top').classList.toggle('scrolled', window.scrollY > 4), { passive: true });
@@ -736,6 +736,7 @@ function vOzet() {
         <button class="btn ghost block" onclick="startFromHome()">${ic('refresh-cw')} Yeniden Kontrol Et</button></div>`
       : `<button class="btn primary block" onclick="startFromHome()">${ic('play')} Ağımı Kontrol Et</button>`}
   </section>
+  ${S.agent && S.agent.info.watch ? `<section class="card flush">${rowBtn('openDoctor(true)', 'stethoscope', 'violet', 'Sorun Nerede?', 'Tek dokunuşla teşhis ve onarım')}</section>` : ''}
   ${offlineCard()}
   ${watchCard()}
   ${m ? metricTiles(m) : ''}
@@ -754,6 +755,7 @@ function shortcuts() {
     ${rowBtn("go('cihazlar')", 'smartphone', un ? 'bad' : '', 'Bağlı Cihazlar', D ? `${on} cihaz çevrimiçi${un ? ` · ${un} bilinmeyen` : ''}` : 'Ağdaki cihazları listele')}
     ${rowBtn("go('modem')", 'router', i.router_configured ? 'ok' : 'warn', 'Modem', i.router_configured ? 'Wi-Fi, misafir ağı, yeniden başlatma' : 'Kontrol için modem parolasını girin')}
     ${i.wifi_supported ? rowBtn("openPage('kanal')", 'radio-tower', '', 'Wi-Fi Kanal Analizi', 'En boş kanalı bulun') : ''}
+    ${i.watch ? toolRows() : ''}
   </section>`;
 }
 function iosTip() {
@@ -1198,6 +1200,7 @@ function openDevice(mac) {
     <div class="flex between mt"><div><div class="h3">Güvenilir cihaz</div><p class="hint">Tanıdığınız cihazları işaretleyin</p></div><button class="sw" id="ed-trust" role="switch" aria-label="Güvenilir cihaz" aria-checked="${!!d.trusted}" onclick="tog(this)"></button></div>
     <div class="stack mt"><button class="btn primary block" onclick="saveDevice('${mac}')">${ic('save')} Kaydet</button>
       ${!d.self && d.ip !== GATEWAY ? `<button class="btn danger block" onclick="blockDevice('${mac}')">${ic('ban')} Bu Cihazı Engelle</button>` : ''}
+      ${!d.online && S.agent.info.watch ? `<button class="btn primary block" onclick="wakeDevice('${mac}')">${ic('power')} Ağdan Uyandır</button>` : ''}
       ${!d.online ? `<button class="btn ghost block" onclick="forgetDevice('${mac}')">${ic('trash-2')} Listeden Kaldır</button>` : ''}</div>`);
 }
 async function saveDevice(mac) {
@@ -1340,6 +1343,7 @@ function pKanal() {
     <div class="tile"><div class="l">${ic('radio')}2.4 GHz kanalı</div><div class="v c-ok">${esc(r.best_24)}</div><div class="q none">20 MHz genişlik</div></div>
     <div class="tile"><div class="l">${ic('radio')}5 GHz kanalı</div><div class="v c-ok">${esc(r.best_5.channel)}</div><div class="q none">80 MHz genişlik${r.best_5.dfs ? ' · radar paylaşımlı' : ''}</div></div></div>
   <button class="btn primary block" onclick="openGuide('kanal')">${ic('list-checks')} Modemde Nasıl Ayarlarım?</button>
+  ${channelMap(W, '2.4')}${channelMap(W, '5')}
   <section class="card"><div class="h3">2.4 GHz yoğunluğu</div><div class="chart mt-s"><canvas id="ch24"></canvas></div></section>
   <section class="card"><div class="h3">5 GHz yoğunluğu</div><div class="chart mt-s"><canvas id="ch5"></canvas></div></section>
   <section class="card"><div class="h3">Görünen ağlar</div><table class="mt-s"><thead><tr><th>Ağ adı</th><th>Bant</th><th>Kanal</th><th>Sinyal</th></tr></thead><tbody>
@@ -1639,6 +1643,7 @@ function pHizlan() {
   ${open.length ? open.map(act).join('') : `<section class="card"><div class="empty"><div class="big">${ic('circle-check')}</div><h3>${done.length ? 'İşlerin hepsi işaretli' : 'Belirgin bir darboğaz yok'}</h3><p>${done.length ? 'Etkisini görmek için yeniden ölçün.' : 'Bu ölçümde hızı düşüren bir sorun görünmedi.'}</p></div></section>`}
   ${done.length ? `<div class="sec">Yapılanlar</div><section class="card flush">${done.map(a => `<button class="row" onclick="markDone('${esc(a.id)}',false)"><span class="bi ok">${ic('check')}</span><span class="grow"><span class="t">${esc(a.title)}</span><span class="s wrapx">${P.done[a.id] < R.ts ? 'Son ölçümde sorun hâlâ görünüyor' : 'Yeniden ölçünce etkisi görünür'} · geri almak için dokunun</span></span></button>`).join('')}</section>` : ''}
   ${P.running ? '' : `<button class="btn ${open.length ? 'ghost' : 'primary'} block" onclick="startSpeed()">${ic('refresh-cw')} Yeniden Ölç</button>`}
+  ${bloatCard(m)}
   <div class="sec">Yapay Zekâ Yorumu</div><section class="card">${R.ai ? `<p class="p" style="white-space:pre-line">${esc(R.ai)}</p>` : '<p class="sub">Ölçümü kendi API anahtarınızla yapay zekâya yorumlatın.</p>'}
     <button class="btn ghost block mt" onclick="askAi()" ${S.aiBusy || P.running ? 'disabled' : ''}>${ic(S.aiBusy ? 'loader-circle' : S.ai && S.ai.configured ? 'sparkles' : 'key-round', S.aiBusy ? 'spin' : '')} ${S.aiBusy ? 'Yorumlanıyor…' : S.ai && S.ai.configured ? (R.ai ? 'Yeniden Yorumlat' : 'Yorumlat') : 'API Anahtarı Gir'}</button></section>
   <div class="sec">Ölçülen Değerler ${O ? '<span>öncekine göre</span>' : ''}</div><div class="kv">
@@ -1777,6 +1782,200 @@ function optSecurity() {
     <div class="stack mt">${modemBtn}<button class="btn ghost block" onclick="closeSheet()">Tamam</button></div>`);
 }
 
+/* ------------------------------------------------------------- teşhis ve onarım */
+const LV = { ok: ['ok', 'circle-check'], warn: ['warn', 'triangle-alert'], bad: ['bad', 'triangle-alert'], none: ['', 'circle-help'] };
+const needPc = (icon, text) => connectEmpty(icon, 'Bilgisayarla eşleştirin', text);
+let docTimer = null;
+async function loadDoctor() {
+  try { S.doc = await api('/api/doctor'); S.docError = null; } catch (e) { S.docError = e.message; }
+  clearTimeout(docTimer);
+  if (S.doc && S.doc.running) docTimer = setTimeout(loadDoctor, 1200);
+  if (S.page === 'onarim') render();
+}
+async function runDoctor(heal) {
+  S.aiDoc = null;
+  try { await guarded('/api/doctor', { method: 'POST', body: JSON.stringify({ heal }) }); await loadDoctor(); }
+  catch (e) { fail(e, 'Başlatılamadı'); }
+}
+function openDoctor(run) { openPage('onarim'); if (run && S.agent) runDoctor(false); }
+async function fixAction(id) {
+  const a = S.doc.actions[id];
+  if (a.admin && !isPcScreen()) return toast('Bu işlem için bilgisayarın başında olmalısınız');
+  const remote = S.agent.token && ['wifi_reconnect', 'ip_renew', 'modem_reboot'].includes(id);
+  if (!await ask({ title: a.title + '?', text: a.desc + (remote ? ' Uzaktan bağlısınız: bağlantınız bir süre kopacak.' : ''), ok: 'Uygula', danger: id === 'modem_reboot' })) return;
+  toast('Uygulanıyor…', 8000);
+  try { const r = await guarded('/api/doctor/fix', { method: 'POST', body: JSON.stringify({ action: id }) }); toast(r.text); if (id !== 'modem_reboot') runDoctor(false); }
+  catch (e) { fail(e, 'Uygulanamadı'); }
+}
+async function setAutoHeal(on) {
+  try { const r = await guarded('/api/doctor/auto', { method: 'POST', body: JSON.stringify({ enable: on }) }); S.doc.autoheal = r.autoheal; render(); }
+  catch (e) { fail(e); }
+}
+async function askDoctor() {
+  S.complaint = ($('#complaint') || {}).value || '';
+  S.aiBusy = true; render();
+  try { S.aiDoc = await guarded('/api/doctor/ai', { method: 'POST', body: JSON.stringify({ text: S.complaint }) }); }
+  catch (e) { fail(e, 'Yapay zekâya sorulamadı'); }
+  S.aiBusy = false; if (S.page === 'onarim') render();
+}
+const fixRow = id => { const a = S.doc.actions[id]; return rowBtn(`fixAction('${id}')`, 'wrench', a.admin ? 'warn' : 'ok', a.title, a.desc); };
+function pOnarim() {
+  if (S.checking) return skeleton(3);
+  if (!S.agent) return needPc('stethoscope', 'Teşhis ve onarım evdeki Windows bilgisayarda çalışır.');
+  const D = S.doc;
+  if (!D) return S.docError ? `<p class="note warn">${ic('triangle-alert')}<span>${esc(S.docError)}</span></p>` : skeleton(3);
+  const R = D.result, d = R && R.after;
+  const run = `<section class="card"><div class="h3">İnternette bir sorun mu var?</div><p class="sub" style="margin-top:2px">Wi-Fi, modem, internet, DNS ve web sırayla denenir.</p>
+    ${D.running ? `<button class="btn primary block mt" disabled>${ic('loader-circle', 'spin')} ${esc(D.step)}…</button>`
+      : `<div class="stack mt"><button class="btn primary block" onclick="runDoctor(false)">${ic('stethoscope')} Sorun Nerede?</button>
+         <button class="btn ghost block" onclick="runDoctor(true)">${ic('wand-sparkles')} Otomatik Onar</button></div>`}
+    ${D.error ? `<p class="note warn mt">${ic('triangle-alert')}<span>${esc(D.error)}</span></p>` : ''}</section>`;
+  const verdict = d && !D.running ? `<section class="card"><div class="flex" style="align-items:flex-start"><span class="bi ${LV[d.level][0]}">${ic(LV[d.level][1])}</span>
+      <div class="grow"><div class="h3">${esc(d.title)}</div><p class="sub" style="margin-top:3px">${esc(d.text)}</p></div></div>
+      ${R.kind === 'heal' ? `<div class="kv mt">${R.applied.length ? R.applied.map(a => `<div><span>${ic(a.ok ? 'check' : 'x')} ${esc(a.text)}</span></div>`).join('') : '<div><span>Uygulanacak güvenli bir işlem gerekmedi.</span></div>'}</div>` : ''}</section>
+    <section class="card flush">${d.steps.map(x => `<div class="row"><span class="bi ${LV[x.state][0]}">${ic(LV[x.state][1])}</span><span class="grow"><span class="t">${esc(x.title)}</span><span class="s wrapx">${esc(x.value)}</span></span></div>`).join('')}</section>
+    ${d.fixes.length ? `<div class="sec">Önerilen İşlemler</div><section class="card flush">${d.fixes.map(fixRow).join('')}</section>` : ''}` : '';
+  const A = S.aiDoc;
+  const aiBox = `<div class="sec">Yapay Zekâ Doktoru</div><section class="card">
+    <label class="field"><span>Şikâyetinizi yazın</span><input id="complaint" maxlength="500" placeholder="ör. Akşamları oyun takılıyor" oninput="S.complaint=this.value" value="${esc(S.complaint || '')}"></label>
+    <button class="btn primary block mt" onclick="askDoctor()" ${S.aiBusy ? 'disabled' : ''}>${ic(S.aiBusy ? 'loader-circle' : 'sparkles', S.aiBusy ? 'spin' : '')} ${S.aiBusy ? 'Ölçülüyor ve soruluyor…' : 'Ölç ve Sor'}</button>
+    ${A ? `<p class="mt" style="white-space:pre-line">${esc(A.text)}</p>` : '<p class="hint mt-s">API anahtarınız gerekir. Yalnızca ölçüm sayıları ve yazdığınız şikâyet gönderilir.</p>'}</section>
+    ${A && A.actions.length ? `<section class="card flush">${A.actions.map(fixRow).join('')}</section>` : ''}`;
+  return `${run}${verdict}${aiBox}
+    <div class="sec">Kendiliğinden</div><section class="card flush"><div class="row"><span class="bi">${ic('heart-pulse')}</span><span class="grow"><span class="t wrapx">Kesintide kendisi onarsın</span><span class="s wrapx">Nöbetçi kesinti görünce güvenli adımları bir kez dener ve günlüğe yazar</span></span><button class="sw" role="switch" aria-label="Kesintide otomatik onarım" aria-checked="${D.autoheal}" onclick="setAutoHeal(${!D.autoheal})"></button></div></section>
+    <div class="sec">Elle İşlemler</div><section class="card flush">${Object.keys(D.actions).filter(k => (k !== 'modem_reboot' || D.modem_ready) && (!D.actions[k].admin || isPcScreen())).map(fixRow).join('')}</section>`;
+}
+
+/* ------------------------------------------------------------- yerel servisler, günlük */
+async function loadServices() {
+  S.svcBusy = true; S.svcError = null; render();
+  try { S.svc = await guarded('/api/services'); } catch (e) { S.svcError = e.message; }
+  S.svcBusy = false; if (S.page === 'servisler') render();
+}
+function pServisler() {
+  if (!S.agent) return needPc('globe', 'Ağdaki cihazları bilgisayar tarar.');
+  if (S.svcBusy) return `${loadingCard('Cihazların açık kapıları yoklanıyor…')}${skeleton(3)}`;
+  if (S.svcError) return `<section class="card"><p class="note warn">${ic('triangle-alert')}<span>${esc(S.svcError)}</span></p><button class="btn primary block mt" onclick="loadServices()">Tekrar Dene</button></section>`;
+  const items = S.svc ? S.svc.items : [];
+  const row = x => { const inner = `<span class="bi ${x.url ? 'ok' : ''}">${ic(x.url ? 'external-link' : 'cpu')}</span><span class="grow"><span class="t">${esc(x.name)}</span><span class="s wrapx">${esc(x.title || x.kind)} · ${esc(x.ip)}:${x.port}</span></span>`;
+    return x.url ? `<a class="row" href="${esc(x.url)}" target="_blank" rel="noopener">${inner}</a>` : `<div class="row">${inner}</div>`; };
+  return `${S.agent.token ? `<p class="note violet">${ic('info')}<span>Bu bağlantılar yalnızca ev ağındayken açılır.</span></p>` : ''}
+    ${items.length ? `<section class="card flush">${items.map(row).join('')}</section>` : emptyState('globe', 'Açık servis bulunamadı', 'Cihazlar kapalı olabilir. Önce Cihazlar ekranında tarama yapın.')}
+    <button class="btn ghost block" onclick="loadServices()">${ic('refresh-cw')} Yeniden Tara</button>`;
+}
+async function loadEvents() {
+  try { S.events = (await api('/api/events')).items; } catch (e) { S.events = []; toast(e.message); }
+  if (S.page === 'gunluk') render();
+}
+const EVI = { yeni: ['shield-alert', 'bad'], geldi: ['wifi', 'ok'], gitti: ['wifi-off', ''], ip: ['history', 'warn'], onarim: ['wrench', 'violet'] };
+function pGunluk() {
+  if (!S.agent) return needPc('history', 'Günlüğü evdeki bilgisayar tutar.');
+  if (!S.events) return skeleton(4);
+  if (!S.events.length) return emptyState('history', 'Henüz olay yok', 'Cihazlar ağa girip çıktıkça ve onarım yapıldıkça burada görünür. Nöbetçi 5 dakikada bir tarar.');
+  return `<section class="card flush">${S.events.map(e => `<div class="row"><span class="bi ${(EVI[e.kind] || ['info', ''])[1]}">${ic((EVI[e.kind] || ['info'])[0])}</span><span class="grow"><span class="t wrapx">${esc(e.kind === 'onarim' ? 'Onarım' : e.name)}</span><span class="s wrapx">${esc(e.text)} · ${when(e.ts * 1000)}</span></span></div>`).join('')}</section>`;
+}
+async function wakeDevice(mac) {
+  try { await guarded(`/api/wake/${encodeURIComponent(mac)}`, { method: 'POST' }); toast('Uyandırma paketi gönderildi. Cihazda "Ağdan uyandırma" açık olmalı.', 5000); }
+  catch (e) { fail(e, 'Gönderilemedi'); }
+}
+
+/* ------------------------------------------------------------- internet karnesi */
+let logTimer = null;
+async function loadLog() {
+  try { S.log = await api('/api/speedlog'); } catch (e) { toast(e.message); return; }
+  clearTimeout(logTimer);
+  if (S.log.running && S.page === 'karne') logTimer = setTimeout(loadLog, 3000);
+  if (S.page === 'karne') render();
+}
+async function logSettings(body) {
+  try { S.log = await guarded('/api/speedlog/settings', { method: 'POST', body: JSON.stringify(body) }); render(); }
+  catch (e) { fail(e); }
+}
+const toggleHour = h => { const c = S.log.hours; logSettings({ hours: c.includes(h) ? c.filter(x => x !== h) : [...c, h] }); };
+async function logNow() {
+  try { await guarded('/api/speedlog/run', { method: 'POST' }); S.log.running = true; render(); logTimer = setTimeout(loadLog, 3000); }
+  catch (e) { fail(e, 'Ölçüm başlatılamadı'); }
+}
+async function makeReport() {
+  try {
+    if (isPcScreen()) { const r = await guarded('/api/speedlog/report', { method: 'POST' }); toast('İndirilenler klasörüne kaydedildi: ' + r.file.split(/[\\/]/).pop(), 6000); return; }
+    const h = {}; if (S.agent.token) h['X-Pair-Token'] = S.agent.token;
+    const r = await fetch(S.agent.base + '/api/speedlog/csv', { headers: h }); if (!r.ok) throw new Error('İndirilemedi');
+    const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = 'internet-olcumleri.csv'; a.click(); URL.revokeObjectURL(a.href);
+  } catch (e) { fail(e, 'Rapor oluşturulamadı'); }
+}
+function pKarne() {
+  if (!S.agent) return needPc('chart-line', 'Düzenli ölçümü evdeki bilgisayar yapar.');
+  const L = S.log; if (!L) return skeleton(3);
+  const s = L.summary;
+  return `<section class="card"><div class="h3">Düzenli ölçüm saatleri</div><p class="sub" style="margin-top:2px">Bilgisayar açıkken ölçülür. Her ölçüm hızınıza göre veri harcar (100 Mbps'te yaklaşık 130 MB). En çok 6 saat.</p>
+      <div class="chips mt">${[0, 9, 13, 18, 20, 21, 22, 23].map(h => `<button class="chip ${L.hours.includes(h) ? 'blue' : ''}" style="border:0;min-height:34px" aria-pressed="${L.hours.includes(h)}" onclick="toggleHour(${h})">${String(h).padStart(2, '0')}:00</button>`).join('')}</div>
+      <label class="field mt"><span>Paket indirme hızı (Mbps)</span><input type="number" min="0" inputmode="numeric" value="${L.plan_down || ''}" placeholder="ör. 100" onchange="logSettings({plan_down:+this.value||0})"></label></section>
+    <div class="tiles">${tile('İndirme ortancası', 'arrow-down', num(s.down, 1), 'Mbps', 'none')}${tile('Akşam ortancası', 'clock', num(s.evening, 1), 'Mbps', 'none')}
+      ${tile('En düşük', 'activity', num(s.min, 1), 'Mbps', 'none')}${tile('Paketin %80 altı', 'triangle-alert', s.plan_down ? `${s.low}/${s.measured}` : '—', '', !s.plan_down || !s.low ? 'none' : 'bad')}</div>
+    <div class="stack"><button class="btn primary block" onclick="logNow()" ${L.running ? 'disabled' : ''}>${ic(L.running ? 'loader-circle' : 'play', L.running ? 'spin' : '')} ${L.running ? 'Ölçülüyor…' : 'Şimdi Ölç'}</button>
+      <button class="btn ghost block" onclick="makeReport()" ${L.items.length ? '' : 'disabled'}>${ic('printer')} ${isPcScreen() ? 'Servis Sağlayıcı Raporu Oluştur' : 'Ölçümleri İndir (CSV)'}</button></div>
+    ${L.items.length ? `<section class="card"><table><thead><tr><th>Tarih</th><th>İndirme</th><th>Yükleme</th><th>Ping</th><th>Kayıp</th></tr></thead><tbody>${L.items.map(r => `<tr><td>${when(r.ts * 1000)}</td><td>${spd(r.down)}</td><td>${spd(r.up)}</td><td>${num(r.ping)}</td><td>%${num(r.loss)}</td></tr>`).join('')}</tbody></table></section>` : ''}`;
+}
+
+/* ------------------------------------------------------------- telefona bildirim */
+async function loadAlerts() {
+  try { S.alerts = await api('/api/alerts'); } catch (e) { toast(e.message); return; }
+  if (S.page === 'bildirim') render();
+}
+async function saveAlerts(body) {
+  try { S.alerts = await guarded('/api/alerts', { method: 'POST', body: JSON.stringify(body) }); render(); toast('Kaydedildi'); }
+  catch (e) { fail(e, 'Kaydedilemedi'); }
+}
+const saveTg = () => { const t = $('#tg-token').value.trim(), c = $('#tg-chat').value.trim(); if (!t || !c) return toast('Belirteç ve sohbet numarası gerekli'); saveAlerts({ tg_token: t, tg_chat: c }); };
+const saveHook = () => { const w = $('#hook').value.trim(); if (!w) return toast('Adres yazın'); saveAlerts({ webhook: w }); };
+async function testAlerts() {
+  try { await guarded('/api/alerts/test', { method: 'POST' }); toast('Deneme bildirimi gönderildi'); }
+  catch (e) { fail(e, 'Gönderilemedi'); }
+}
+function pBildirim() {
+  if (!S.agent) return needPc('share', 'Bildirimi evdeki bilgisayar gönderir.');
+  const A = S.alerts; if (!A) return skeleton(3);
+  const pc = isPcScreen();
+  return `<p class="note violet">${ic('info')}<span>Ağa yeni cihaz girince, kesintiden sonra ve paket kaybı %5'i geçince haber verilir. İnternet yokken mesaj gönderilemez; kesinti bilgisi internet dönünce gelir.</span></p>
+    ${pc ? `<section class="card"><div class="flex between"><div class="h3">Telegram</div>${A.telegram ? '<span class="chip ok">Kayıtlı</span>' : ''}</div>
+      <ol class="steps"><li>Telegram'da <b>@BotFather</b>'a /newbot yazıp bir bot açın, verdiği belirteci yapıştırın.</li><li>Botunuza bir mesaj atın; <b>@userinfobot</b>'un söylediği numarayı sohbet numarasına yazın.</li></ol>
+      <label class="field"><span>Bot belirteci</span><input id="tg-token" type="password" autocomplete="off"></label>
+      <label class="field mt"><span>Sohbet numarası</span><input id="tg-chat" inputmode="numeric"></label>
+      <div class="stack mt"><button class="btn primary block" onclick="saveTg()">${ic('save')} Kaydet</button>${A.telegram ? `<button class="btn danger block" onclick="saveAlerts({tg_token:'',tg_chat:''})">${ic('trash-2')} Sil</button>` : ''}</div></section>
+    <section class="card"><div class="flex between"><div class="h3">Webhook (Discord, Slack, ev otomasyonu)</div>${A.webhook ? '<span class="chip ok">Kayıtlı</span>' : ''}</div>
+      <label class="field mt"><span>Adres</span><input id="hook" type="password" autocomplete="off" placeholder="https://…"></label>
+      <div class="stack mt"><button class="btn primary block" onclick="saveHook()">${ic('save')} Kaydet</button>${A.webhook ? `<button class="btn danger block" onclick="saveAlerts({webhook:''})">${ic('trash-2')} Sil</button>` : ''}</div></section>`
+      : `<p class="note warn">${ic('lock')}<span>Bildirim hesabı yalnızca bilgisayardaki programdan ayarlanır.</span></p>`}
+    ${A.telegram || A.webhook ? `<button class="btn ghost block" onclick="testAlerts()">${ic('play')} Deneme Bildirimi Gönder</button>` : ''}`;
+}
+
+/* ------------------------------------------------------------- yük altında gecikme, kanal haritası */
+function bloatCard(m) {
+  const loaded = [m.down_ping, m.up_ping].filter(v => v != null);
+  if (m.ping == null || !loaded.length) return '';
+  const extra = Math.max(0, Math.max(...loaded) - m.ping);
+  const [g, tone, say] = extra < 5 ? ['A+', 'ok', 'Harika: indirme sürerken oyun ve görüşme etkilenmez.'] : extra < 30 ? ['A', 'ok', 'Çok iyi.'] : extra < 60 ? ['B', 'ok', 'İyi; yoğun indirmede hafif gecikme olabilir.']
+    : extra < 200 ? ['C', 'warn', 'Biri indirirken oyun ve görüntülü görüşme takılabilir.'] : extra < 400 ? ['D', 'bad', 'Hat dolunca gecikme belirgin artıyor. Modemde QoS açın.'] : ['F', 'bad', 'Hat dolunca bağlantı neredeyse kullanılamıyor. Modemde QoS açın.'];
+  return `<section class="card"><div class="flex"><div class="v c-${tone}" style="font-size:40px;font-weight:800;min-width:64px">${g}</div><div class="grow"><div class="h3">Yük altında gecikme (Bufferbloat)</div><p class="sub" style="margin-top:2px">Hat doluyken gecikme +${num(extra)} ms. ${say}</p></div></div></section>`;
+}
+function channelMap(W, band) {
+  const nets = W.networks.filter(n => n.band === band && n.channel);
+  if (!nets.length) return '';
+  const [lo, hi, w, ticks] = band === '2.4' ? [-1, 15, 2, [1, 6, 11]] : [32, 169, 8, [36, 52, 100, 116, 132, 149]];
+  const x = c => 10 + (c - lo) / (hi - lo) * 300, own = W.interface.ssid;
+  const shape = n => { const mine = own && n.ssid === own, h = 12 + Math.max(0, Math.min(100, n.signal || 0)) * .9, col = mine ? '#38bdf8' : '#a78bfa';
+    return `<path d="M${x(n.channel - w * 1.1)} 110 L${x(n.channel - w * .7)} ${110 - h} L${x(n.channel + w * .7)} ${110 - h} L${x(n.channel + w * 1.1)} 110" fill="${col}" fill-opacity="${mine ? .35 : .12}" stroke="${col}" stroke-width="${mine ? 2 : 1}"><title>${esc(n.ssid || '(gizli ağ)')} · kanal ${n.channel} · %${n.signal}</title></path>`; };
+  return `<section class="card"><div class="h3">${band} GHz çakışma haritası</div><p class="hint">Üst üste binen şekiller birbirini yavaşlatır. Mavi: sizin ağınız.</p>
+    <svg viewBox="0 0 320 126" style="width:100%;margin-top:8px" role="img" aria-label="${band} GHz kanal çakışma haritası">${nets.map(shape).join('')}<line x1="10" x2="310" y1="110" y2="110" stroke="currentColor" opacity=".25"/>${ticks.map(t => `<text x="${x(t)}" y="123" font-size="10" fill="currentColor" opacity=".7" text-anchor="middle">${t}</text>`).join('')}</svg></section>`;
+}
+function toolRows() {
+  return `${rowBtn("openPage('servisler')", 'globe', '', 'Yerel Servisler', 'Modem, yazıcı ve cihaz sayfaları tek tıkla')}
+    ${rowBtn("openPage('gunluk')", 'history', '', 'Cihaz Günlüğü', 'Kim ne zaman bağlandı, ayrıldı')}
+    ${rowBtn("openPage('karne')", 'chart-line', 'violet', 'İnternet Karnesi', 'Saatli hız kaydı ve sağlayıcı raporu')}
+    ${rowBtn("openPage('bildirim')", 'share', '', 'Telefona Bildirim', 'Telegram ya da webhook')}`;
+}
+
 /* ------------------------------------------------------------- başlat */
 const VIEWS = {
   ozet: { html: vOzet, after: watchAfter }, test: { html: vTest, after: afterTest },
@@ -1787,6 +1986,11 @@ const VIEWS = {
   nobet: { html: pNobet, after: watchAfter }, kimin: { html: pKimin, after() { if (S.agent && !S.devices && !S.devicesLoading && !S.devicesError) loadDevices(); } },
   kanal: { html: pKanal, after: afterKanal }, baglan: { html: pBaglan, after: afterBaglan },
   optimize: { html: pOptimize, after: afterOptimize },
+  onarim: { html: pOnarim, after() { if (S.agent && !S.doc && !S.docError) loadDoctor(); } },
+  servisler: { html: pServisler, after() { if (S.agent && !S.svc && !S.svcBusy && !S.svcError) loadServices(); } },
+  gunluk: { html: pGunluk, after() { if (S.agent && !S.events) loadEvents(); } },
+  karne: { html: pKarne, after() { if (S.agent && !S.log) loadLog(); } },
+  bildirim: { html: pBildirim, after() { if (S.agent && !S.alerts) loadAlerts(); } },
 };
 document.title = `${APP} v${VERSION}`;
 if (history.state && history.state.page) history.replaceState(null, '');
