@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import base64
 import re
+import time
 import urllib.request
 from binascii import hexlify
 
@@ -27,7 +28,15 @@ class Refused(Exception):
 
 
 class TokenMissing(Exception):
-    pass
+    def __init__(self, trace: dict | None = None):
+        super().__init__("token")
+        self.trace = trace or {}
+
+
+# Modem, tarayıcıya benzemeyen istekte belirteçsiz sayfa verebiliyor
+BROWSER = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36",
+           "Accept": "text/html,application/xhtml+xml,*/*;q=0.8", "Accept-Language": "tr-TR,tr;q=0.9"}
+TOKEN = re.compile(r"""\btoken\s*=\s*["']([0-9A-Za-z]{6,})["']""")
 
 
 def _number(name: str, text: str) -> int:
@@ -87,10 +96,25 @@ class EX20vClient(TPLinkMR200Client):
         m = re.search(r"\$\.ret=(-?\d+)", r.text)
         if not m or int(m.group(1)) != 0:
             raise Refused(int(m.group(1)) if m else None)
-        self.req.post(f"{self.host}/cgi/info")
-        token = re.search(r'var token="([^"]+)"', self.req.get(self.host + "/").text)
+        info = self.req.post(f"{self.host}/cgi/info")
+        token = None
+        for attempt, path in enumerate(("/", "/", "/index.htm")):
+            if attempt:
+                time.sleep(1)
+            # Tarayıcının sayfa yenilemesi gibi: Origin yok
+            page = self.req.get(self.host + path, headers={**BROWSER, "origin": None})
+            token = TOKEN.search(page.text)
+            if token:
+                break
         if not token:
-            raise TokenMissing()
+            # Sınama izi: yalnız durum kodları, uzunluklar ve çerez ADLARI; hiçbir değer yazılmaz
+            ret = re.search(r"\$\.ret=(-?\d+)", info.text)
+            raise TokenMissing({"login_http": r.status_code, "login_cookies": sorted(r.cookies.keys()),
+                                "session_cookies": sorted(self.req.cookies.keys()), "info_http": info.status_code,
+                                "info_ret": ret and int(ret.group(1)), "page_http": page.status_code, "page_len": len(page.text),
+                                "page_token_words": len(re.findall("token", page.text, re.I)),
+                                "page_is_login": "PCSubWin" in page.text,
+                                "page_vars": sorted(set(re.findall(r"\bvar (\w+)\s*=", page.text)))[:60]})
         self.req.headers["TokenID"] = token.group(1)
 
     def diagnose(self) -> list:

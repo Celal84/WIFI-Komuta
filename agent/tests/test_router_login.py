@@ -131,5 +131,20 @@ class LoginTest(unittest.TestCase):
         self.assertEqual(Modem.logins, 1)
 
 
+    def test_token_missing_leaves_safe_trace(self):
+        with tempfile.TemporaryDirectory() as t, mock.patch.object(router, "DATA", Path(t)),                 mock.patch.object(Modem, "ret_token", 'var token = ""; var gizliDeger="ZZSECRET";'):
+            with self.assertRaises(router.RouterError):
+                router._connect(self.cfg)
+            trace = (Path(t) / "giris_izi.json").read_text(encoding="utf-8")
+        self.assertIn("gizliDeger", trace)
+        for secret in (Modem.password, "ZZSECRET"):
+            self.assertNotIn(secret, trace)
+        self.assertEqual(Modem.logins, 1)
+
+    def test_single_quoted_token(self):
+        with mock.patch.object(Modem, "ret_token", "var token = 'abc123';"):
+            router._connect(self.cfg)
+
+
 if __name__ == "__main__":
     unittest.main()

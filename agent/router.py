@@ -80,8 +80,12 @@ def _web_login(host: str, cfg: dict, state: dict):
             raise RouterError(f"Modem bu kullanıcı adı ve parolayı kabul etmedi. Parolayı denetleyin ya da kullanıcı "
                               f"adını '{other}' yapın. (Modem kodu: {e.ret})") from None
         raise _wait(f"Modem girişi şu an kabul etmedi (kod: {e.ret}). Biraz sonra yeniden deneyin.") from None
-    except ex20v.TokenMissing:
+    except ex20v.TokenMissing as e:
         _own_stale = True
+        try:
+            (DATA / "giris_izi.json").write_text(json.dumps(e.trace, indent=1), encoding="utf-8")
+        except OSError:
+            pass
         raise _wait("Modem girişi kabul etti ama oturum açılamadı. Biraz sonra yeniden deneyin.") from None
     except Exception as e:  # noqa: BLE001 — ayrıntıda şifreli parola olabilir, yalnız tür yazılır
         print("Modem girişi hatası:", type(e).__name__, flush=True)
