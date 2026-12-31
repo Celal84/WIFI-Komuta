@@ -39,7 +39,7 @@ import watch  # noqa: E402
 import winutil  # noqa: E402
 from yollar import DATA, FROZEN, ROOT  # noqa: E402
 
-VERSION = "1.8.3"
+VERSION = "1.9.0"
 APP_NAME = "EX20v Ağ Kontrol Merkezi"
 HOME_TITLE = "Ev Ağım"  # telefonda Ana Ekran simgesinin adı (internet sürümü: "Ağ Kontrol")
 DB_PATH = DATA / "ex20v.db"
