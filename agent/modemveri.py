@@ -68,21 +68,22 @@ def wlans(rows: list[dict]) -> list[dict]:
     return out
 
 
-def device(r: dict) -> dict | None:
+def device(r: dict, bands: dict | None = None) -> dict | None:
+    """bands: WLANConfiguration numarası → '2g'/'5g' (bu modem cihazın bandını yalnız böyle belirtiyor)."""
     mac = (r.get("MACAddress") or "").replace("-", ":").lower()
     if len(mac) != 17 or r.get("active") == "0":
         return None
     hint = " ".join(r.get(k, "") for k in ("interfaceType", "X_TP_LanConnType", "X_TP_WlConnType", "X_TP_WlConnBand", "layer2Interface")).lower()
     wireless = "802.11" in hint or "wlan" in hint or "wi-fi" in hint
-    band = band_of(r.get("X_TP_WlConnBand", ""))
+    link = re.search(r"WLANConfiguration\.(\d+)", r.get("layer2Interface", ""))
+    band = (bands or {}).get(link.group(1)) if link else band_of(r.get("X_TP_WlConnBand", ""))
     if not band and wireless:
         band = "5g" if "5g" in hint else "2g" if "2.4" in hint else None
     kind = f"host_{band}" if band else "" if wireless else "wired" if "ethernet" in hint else ""
     rssi = _int(r.get("X_TP_Rssi"))
     return {"mac": mac, "ip": r.get("IPAddress", ""), "hostname": r.get("hostName", ""), "type": kind,
             "signal": rssi if rssi and rssi < 0 else None, "active": True,
-            "down_speed": _int(r.get("X_TP_RxRate")), "up_speed": _int(r.get("X_TP_TxRate")),
-            "raw": {k: r[k] for k in HOST_ATTRS[4:] if r.get(k)}}
+            "down_speed": _int(r.get("X_TP_RxRate")) or None, "up_speed": _int(r.get("X_TP_TxRate")) or None}
 
 
 class Modem:
@@ -102,8 +103,11 @@ class Modem:
             return []
 
     def read(self) -> dict:
-        hosts = [d for d in map(device, self.cgi(LIST, "LAN_HOST_ENTRY", attrs=HOST_ATTRS)) if d]
-        nets = wlans(self.cgi(LIST, "LAN_WLAN", attrs=WLAN_ATTRS))
+        rows = self.cgi(LIST, "LAN_WLAN", attrs=WLAN_ATTRS)
+        nets = wlans(rows)
+        # Yayının numarası kaydın adresindeki ikinci sayıdır: [1,N,0,0,0,0]
+        bands = {r["_stack"].split(",")[1]: band_of(r.get("X_TP_Band", "")) for r in rows}
+        hosts = [d for d in (device(h, bands) for h in self.cgi(LIST, "LAN_HOST_ENTRY", attrs=HOST_ATTRS)) if d]
         info = (self._try(GET, "IGD_DEV_INFO", INFO_ATTRS) or [{}])[0]
         wan = next((w for oid in ("WAN_PPP_CONN", "WAN_IP_CONN") for w in self._try(LIST, oid, WAN_ATTRS)
                     if w.get("connectionStatus") == "Connected"), {})

@@ -13,6 +13,11 @@ MACAddress=AA:BB:CC:DD:EE:01
 active=1
 interfaceType=802.11
 X_TP_WlConnBand=5GHz
+[4,1,0,0,0,0]0
+MACAddress=AA:BB:CC:DD:EE:04
+active=1
+interfaceType=802.11
+layer2Interface=InternetGatewayDevice.LANDevice.1.WLANConfiguration.3.
 [2,1,0,0,0,0]0
 MACAddress=AA-BB-CC-DD-EE-02
 active=1
@@ -44,7 +49,7 @@ class Fake(modemveri.Modem):
 class Veri(unittest.TestCase):
     def test_okuma(self):
         v = Fake().read()
-        self.assertEqual(["host_5g", "wired"], [d["type"] for d in v["devices"]])
+        self.assertEqual(["host_5g", "host_5g", "wired"], [d["type"] for d in v["devices"]])
         self.assertEqual({"host_2g": True, "guest_2g": False, "host_5g": True, "guest_5g": False}, v["wifi"])
         self.assertIsNone(v["dsl"])
 
