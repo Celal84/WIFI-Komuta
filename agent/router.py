@@ -161,6 +161,8 @@ def status(cfg: dict) -> dict:
         return _cache["value"]
 
     def fn(r):
+        if hasattr(r, "read"):  # TR EX20v: kendi okuyucumuz
+            return r.read()
         s = r.get_status()
         fw = None
         try:
@@ -227,11 +229,13 @@ def set_wifi(cfg: dict, band: str, enable: bool) -> None:
     if band not in WIFI_MAP:
         raise RouterError("Geçersiz bant")
     _cache.clear()
-    _session(cfg, lambda r: r.set_wifi(getattr(Connection, WIFI_MAP[band]), enable))
+    _session(cfg, lambda r: r.switch_wifi(band, enable) if hasattr(r, "switch_wifi")
+             else r.set_wifi(getattr(Connection, WIFI_MAP[band]), enable))
 
 
 def reboot(cfg: dict) -> None:
-    _session(cfg, lambda r: r.reboot())
+    _cache.clear()
+    _session(cfg, lambda r: r.restart() if hasattr(r, "restart") else r.reboot())
 
 
 def block(cfg: dict, mac: str, name: str = "", unblock: bool = False) -> bool:

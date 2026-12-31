@@ -82,3 +82,6 @@ Birim testleri (sahte modem yanıtlarıyla), gerçek modemde tek denemeli giriş
 
 ## v1.8.3 (31.12.2026)
 - Kök neden: TR EX20v girişten sonra belirteç (TokenID) vermiyor, ana sayfayı yalnız JSESSIONID çereziyle açıyor. Belirteç artık zorunlu değil; çıkış kendi isteğiyle yapılıyor. Sayfa kaydı kaldırıldı.
+
+## v1.9.0 (31.12.2026): Aşama 2, modem verisi
+- Giriş gerçek modemde çalıştı (tani.json: LAN_HOST_ENTRY, LAN_WLAN, IGD_DEV_INFO var; DEV2_* yok). `agent/modemveri.py`: cihazlar, yayınlar, sürüm, WAN, DSL; Wi-Fi aç/kapat, yeniden başlatma. Wi-Fi parolası hiç istenmez.

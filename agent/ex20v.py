@@ -15,6 +15,8 @@ from Crypto.PublicKey import RSA
 from requests import Session
 from tplinkrouterc6u.client.mr200 import TPLinkMR200Client
 
+import modemveri
+
 TIMEOUT = 10
 # Sınamada salt okunur sorulan nesneler: (ad, işlem: 1=al, 5=listele)
 PROBES = (("IGD_DEV_INFO", 1), ("LAN_HOST_ENTRY", 5), ("LAN_WLAN", 5), ("DEV2_DEV_INFO", 1),
@@ -76,7 +78,7 @@ class _Session(Session):
         return super().request(*args, **kwargs)
 
 
-class EX20vClient(TPLinkMR200Client):
+class EX20vClient(modemveri.Modem, TPLinkMR200Client):
     def __init__(self, host: str, password: str, username: str = "admin", **kwargs):
         super().__init__(host, password, username, **kwargs)
         self.req = _Session()
