@@ -40,7 +40,7 @@ import watch  # noqa: E402
 import winutil  # noqa: E402
 from yollar import DATA, FROZEN, ROOT  # noqa: E402
 
-VERSION = "1.10.0"
+VERSION = "1.10.1"
 APP_NAME = "EX20v Ağ Kontrol Merkezi"
 HOME_TITLE = "Ev Ağım"  # telefonda Ana Ekran simgesinin adı (internet sürümü: "Ağ Kontrol")
 DB_PATH = DATA / "ex20v.db"
@@ -293,6 +293,10 @@ def identify_devices(targets: dict[str, str]) -> None:
                 old = _info(con.execute("SELECT info FROM devices WHERE mac=?", (mac,)).fetchone())
                 # uyuyan cihaz bu turda susabilir: eski bilgi silinmez
                 merged = {**old, **{k: v for k, v in new.items() if v}}
+                if ip == CFG["router_host"]:  # modemin medya paylaşımı onu bilgisayar gibi göstermesin
+                    name = new.get("name", "")
+                    merged = {**new, "type": "Modem / Ağ", "os": "", "name": "" if name.startswith("MediaShare") else name,
+                              "model": "" if "uShare" in new.get("model", "") else new.get("model", "")}
                 con.execute("UPDATE devices SET info=?, info_ts=? WHERE mac=?",
                             (json.dumps(merged, ensure_ascii=False), time.time(), mac))
     finally:

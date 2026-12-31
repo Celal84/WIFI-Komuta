@@ -374,7 +374,7 @@ body::before{display:none}
    EX20v Ağ Kontrol Merkezi — tek dosya PWA (derleme yok, harici çerçeve yok)
    Sürüm 4 yerde birlikte güncellenir: VERSION dosyası, bu dosya, agent/server.py, sw.js
    ===================================================================== */
-const VERSION = '1.10.0';
+const VERSION = '1.10.1';
 const APP = 'EX20v Ağ Kontrol Merkezi';
 const GATEWAY = '192.168.1.1';
 const CF = 'https://speed.cloudflare.com';
@@ -1168,7 +1168,8 @@ const bandShort = t => ({ host_2g: '2.4 GHz', host_5g: '5 GHz', guest_2g: 'Misaf
 const devBrand = d => (d.info && d.info.brand) || (d.random_mac ? '' : d.vendor) || '';
 const devModel = d => [devBrand(d), d.info && d.info.model].filter(Boolean).join(' ').replace(/^(\S+) \1\b/i, '$1');
 const devType = d => d.category || (d.info && d.info.type) || '';
-const devTitle = d => d.name || (d.info && d.info.name) || d.hostname || devModel(d) || devType(d) || 'Bilinmeyen cihaz';
+const realName = n => /^(unknown|ssdhcpclient|localhost|host\.docker\.internal)$/i.test(n || '') ? '' : n;
+const devTitle = d => d.name || (d.info && d.info.name) || realName(d.hostname) || devModel(d) || devType(d) || 'Bilinmeyen cihaz';
 function devIcon(d) {
   if (CATEGORIES[devType(d)] && d.ip !== GATEWAY) return CATEGORIES[devType(d)];
   if (d.category) return d.category.startsWith('Modem') ? 'router' : 'square';
@@ -1227,7 +1228,7 @@ function openDevice(mac) {
     <div class="chips">${devChips(d)}</div>
     <div class="kv mt"><div><span>IP adresi</span><b class="mono">${esc(d.ip || '—')}</b></div>
       <div><span>MAC adresi</span><button class="linkish mono" data-copy="${MAC}" data-label="MAC adresi kopyalandı">${MAC} ${ic('copy')}</button></div>
-      ${[['Cihaz türü', devType(d)], ['Marka', devBrand(d)], ['Model', d.info && d.info.model], ['İşletim sistemi', d.info && d.info.os], ['Ağdaki adı', d.hostname || (d.info && d.info.name)], ['Web sayfası', d.info && d.info.title], ['Açık servisler', d.info && (d.info.services || []).join(', ')]].filter(x => x[1]).map(([k, v]) => `<div><span>${k}</span><b>${esc(v)}</b></div>`).join('') || '<div><span>Marka / model</span><b>Cihaz duyurmuyor</b></div>'}
+      ${[['Cihaz türü', devType(d)], ['Marka', devBrand(d)], ['Model', d.info && d.info.model], ['İşletim sistemi', d.info && d.info.os], ['Ağdaki adı', realName(d.hostname) || (d.info && d.info.name)], ['Web sayfası', d.info && d.info.title], ['Açık servisler', d.info && (d.info.services || []).join(', ')]].filter(x => x[1]).map(([k, v]) => `<div><span>${k}</span><b>${esc(v)}</b></div>`).join('') || '<div><span>Marka / model</span><b>Cihaz duyurmuyor</b></div>'}
       ${bandName(d.type) ? `<div><span>Bağlantı</span><b>${bandName(d.type)}${d.signal ? ` · sinyal ${esc(d.signal)}` : ''}</b></div>` : ''}
       <div><span>İlk görülme</span><b>${d.first_seen ? when(d.first_seen * 1000) : '—'}</b></div></div>
     ${d.random_mac ? `<p class="note violet mt">${ic('info')}<span>Bu cihaz gizlilik için rastgele (özel) MAC kullanıyor. Telefonlarda normaldir; üretici bu yüzden görünmez.</span></p>` : ''}

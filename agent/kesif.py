@@ -170,6 +170,12 @@ def upnp_fields(xml: str) -> dict:
     return out
 
 
+def best_description(found: list[dict]) -> dict:
+    """Modem birkaç kimlik yayınlar (medya paylaşımı vb.); ağ geçidi tanımı yeğlenir."""
+    found = [f for f in found if f]
+    return next((f for f in found if re.search("InternetGatewayDevice|WLANAccessPoint", f.get("kind", ""))), found[0] if found else {})
+
+
 def ssdp(local_ip: str, seconds: float = 3.0) -> dict[str, dict]:
     msg = ('M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: "ssdp:discover"\r\nMX: 2\r\nST: ssdp:all\r\n\r\n').encode()
     urls: dict[str, list[str]] = {}
@@ -185,11 +191,7 @@ def ssdp(local_ip: str, seconds: float = 3.0) -> dict[str, dict]:
                 urls[ip].append(m.group(1))
 
     def describe(ip: str) -> dict:
-        for url in urls[ip][:3]:
-            f = upnp_fields(_fetch(url, ip))
-            if f:
-                return f
-        return {}
+        return best_description([upnp_fields(_fetch(url, ip)) for url in urls[ip][:6]])
     with cf.ThreadPoolExecutor(max_workers=8) as ex:
         return dict(zip(urls, ex.map(describe, urls)))
 
