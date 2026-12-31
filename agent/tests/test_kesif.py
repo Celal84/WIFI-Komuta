@@ -34,6 +34,13 @@ class Kesif(unittest.TestCase):
         self.assertEqual("", kesif._fetch("http://example.com/a.xml", "192.168.1.5"))
 
 
+class Modem(unittest.TestCase):
+    def test_ag_gecidi_tanimi_yeglenir(self):
+        media = {"name": "MediaShare:1", "kind": "urn:x:device:MediaServer:1"}
+        gw = {"name": "EX20v", "kind": "urn:x:device:InternetGatewayDevice:1"}
+        self.assertEqual(gw, kesif.best_description([{}, media, gw]))
+
+
 class Onarim(unittest.TestCase):
     def test_yapay_zeka_yalniz_izinli_islemi_dener(self):
         done = []
