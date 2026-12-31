@@ -233,16 +233,15 @@ def apply(action: str) -> str:
     raise RuntimeError("Bilinmeyen işlem")
 
 
-def heal(gateway: str, modem_ready: bool, step, run=apply, check=diagnose) -> dict:
-    """Teşhis koyar, güvenli işlemleri sırayla dener, her birinden sonra yeniden ölçer."""
+def heal(gateway: str, modem_ready: bool, step, run=apply, check=diagnose, allowed=AUTO, ask=None) -> dict:
+    """Teşhis koyar, izin verilen işlemleri sırayla dener; sorun sürerse yapay zekânın seçtiklerini dener."""
     step("Teşhis konuyor")
     before = now = check(gateway, modem_ready)
-    log = []
-    tried = set()
-    while now["level"] != "ok":
-        action = next((a for a in now["fixes"] if a in AUTO and a not in tried), None)
-        if not action:
-            break
+    log: list[dict] = []
+    tried: set[str] = set()
+
+    def attempt(action):
+        nonlocal now
         tried.add(action)
         step(ACTIONS[action]["title"])
         try:
@@ -251,7 +250,27 @@ def heal(gateway: str, modem_ready: bool, step, run=apply, check=diagnose) -> di
             log.append({"id": action, "ok": False, "text": f"{ACTIONS[action]['title']}: {e}"})
         step("Yeniden ölçülüyor")
         now = check(gateway, modem_ready)
-    return {"before": {"level": before["level"], "title": before["title"]}, "after": now, "applied": log}
+
+    while now["level"] != "ok":
+        action = next((a for a in now["fixes"] if a in allowed and a not in tried), None)
+        if not action:
+            break
+        attempt(action)
+
+    advice = None
+    if ask and now["level"] != "ok":
+        step("Yapay zekâya soruluyor")
+        try:
+            out = ask(now.get("facts", {}))
+            advice = out["text"]
+            for action in out["actions"]:
+                if now["level"] == "ok":
+                    break
+                if action in allowed and action not in tried:
+                    attempt(action)
+        except Exception as e:  # noqa: BLE001
+            advice = f"Yapay zekâya ulaşılamadı: {e}"
+    return {"before": {"level": before["level"], "title": before["title"]}, "after": now, "applied": log, "advice": advice}
 
 
 # ---------------------------------------------------------------- yapay zekâ
