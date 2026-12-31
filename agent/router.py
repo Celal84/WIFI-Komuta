@@ -84,6 +84,7 @@ def _web_login(host: str, cfg: dict, state: dict):
         _own_stale = True
         try:
             (DATA / "giris_izi.json").write_text(json.dumps(e.trace, indent=1), encoding="utf-8")
+            (DATA / "giris_sayfasi.txt").write_text(e.page, encoding="utf-8")
         except OSError:
             pass
         raise _wait("Modem girişi kabul etti ama oturum açılamadı. Biraz sonra yeniden deneyin.") from None
